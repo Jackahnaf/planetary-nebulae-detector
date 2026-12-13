@@ -1,0 +1,63 @@
+# Paths for the COMPACT-object test set (problem 1 of the referee review). Used only to LOAD the new images; every
+# model setting (crop, channel, architecture) is read from each trained checkpoint, so the models see the compact
+# objects exactly as they saw the main benchmark. Put this file next to the benchmark code on Longleaf.
+experiment: compact_eval
+seed: 42
+
+paths:
+  folders: [pn_compact_ha, mimic_compact_ha]        # built by run_compact_build.sl (step 2)
+  splits: splits_ha.json                             # not used here; kept so the shared loader is happy
+  bench_splits: splits_bench_v2.json                 # NOT used for the compact set (it is a new, untouched test set)
+  runs_dir: runs_bench
+  detectability: detectability_compact.csv           # made by run_compact_detect.sl (step 3)
+  qc_reports: [qc_report_pn_compact_ha.csv, qc_report_mimic_compact_ha.csv]   # from qc_halpha_images.py (step 2b)
+  mimic_catalog: mimic_catalog_compact_clean.csv     # for diam_source (catalogue vs sampled sizes)
+  fetch_logs: true
+  detector_experiment: runs/DETECTOR_OFF
+
+data:
+  check_images: true
+  channel: halpha
+  crop: box
+  crop_context: 2.5
+  crop_min_px: 64
+  input_size: 224
+  stretch: none
+  mask: none
+  mask_pad: 0.15
+
+model:
+  arch: resnet50
+  pretrained: none
+  drop_rate: 0.2
+
+train:
+  task: binary
+  train_filter: all
+  epochs: 1
+  batch_size: 64
+  num_workers: 4
+  lr: 0.0003
+  backbone_lr_mult: 0.1
+  weight_decay: 0.05
+  warmup_epochs: 1
+  label_smoothing: 0.05
+  amp: true
+  patience: 6
+  balance: true
+
+augment:
+  hflip: true
+  vflip: true
+  rot90: true
+  small_rotation_deg: 0
+  brightness: 0.1
+  contrast: 0.1
+  gamma: [0.9, 1.1]
+  scale_jitter: 0.1
+  shift_jitter: 0.05
+
+eval:
+  bootstrap: 1000
+  inject_defects: false
+  tta: true

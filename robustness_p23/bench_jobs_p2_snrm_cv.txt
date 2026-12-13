@@ -1,0 +1,24 @@
+--split cv_snrm --fold 0 --variant main_snrm --set model.arch=resnet18 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 1 --variant main_snrm --set model.arch=resnet18 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 2 --variant main_snrm --set model.arch=resnet18 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 3 --variant main_snrm --set model.arch=resnet18 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 0 --variant main_snrm --set model.arch=resnet50 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 1 --variant main_snrm --set model.arch=resnet50 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 2 --variant main_snrm --set model.arch=resnet50 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 3 --variant main_snrm --set model.arch=resnet50 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 0 --variant main_snrm --set model.arch=convnext_tiny paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 1 --variant main_snrm --set model.arch=convnext_tiny paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 2 --variant main_snrm --set model.arch=convnext_tiny paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 3 --variant main_snrm --set model.arch=convnext_tiny paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 0 --variant rgb_snrm --set model.arch=resnet18 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 1 --variant rgb_snrm --set model.arch=resnet18 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 2 --variant rgb_snrm --set model.arch=resnet18 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 3 --variant rgb_snrm --set model.arch=resnet18 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 0 --variant rgb_snrm --set model.arch=resnet50 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 1 --variant rgb_snrm --set model.arch=resnet50 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 2 --variant rgb_snrm --set model.arch=resnet50 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 3 --variant rgb_snrm --set model.arch=resnet50 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 0 --variant rgb_snrm --set model.arch=convnext_tiny data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 1 --variant rgb_snrm --set model.arch=convnext_tiny data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 2 --variant rgb_snrm --set model.arch=convnext_tiny data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split cv_snrm --fold 3 --variant rgb_snrm --set model.arch=convnext_tiny data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm

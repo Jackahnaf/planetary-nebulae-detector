@@ -1,0 +1,727 @@
+% PN vs mimic benchmark paper -- MNRAS format (mnras.cls v3).
+% Build:  latexmk -pdf main.tex     (or: pdflatex main; bibtex main; pdflatex main; pdflatex main)
+% Figures: python scripts/make_figures.py  (regenerates figures/*.pdf from data/ and the report values)
+% All numbers are taken from report/report.md (benchmark run bench_v2_clean) unless a comment says otherwise.
+% DRAFT 2: new results (brightness matching, matched training, compact objects, equal-size survey transfer) come from
+% rescore_existing.txt, brightness.txt, results.txt (compact set), eq_survey.txt and the six matched-training
+% metrics.json files (runs_bench/bench_v2_snrm/*/test/fold0). Everything else is unchanged from draft 1.
+
+\documentclass[fleqn,usenatbib]{mnras}
+
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xspace}
+
+\newcommand{\Ha}{H$\alpha$\xspace}
+\newcommand{\HII}{H\,{\sc ii}\xspace}
+\newcommand{\NII}{[N\,{\sc ii}]\xspace}
+\newcommand{\SII}{[S\,{\sc ii}]\xspace}
+\newcommand{\OIII}{[O\,{\sc iii}]\xspace}
+\newcommand{\VPHAS}{VPHAS+\xspace}
+\newcommand{\auc}{\ensuremath{\mathcal{A}}\xspace}
+\newcommand{\dauc}{\ensuremath{\Delta\mathcal{A}}\xspace}
+
+\title[PNe versus mimics in H$\alpha$ survey imaging]{Separating planetary nebulae from their mimics in IPHAS and VPHAS+ H$\alpha$ imaging: a leakage-controlled benchmark of deep and morphological classifiers}
+
+% TODO: authors, affiliations and e-mail are placeholders until the author list is agreed.
+\author[A. N. Author et al.]{
+A. N. Author,$^{1}$\thanks{E-mail: author@institution.edu}
+Second Author$^{2}$
+and Third Author$^{1}$
+\\
+$^{1}$Department, Institution, Street, City, Postcode, Country\\
+$^{2}$Department, Institution, Street, City, Postcode, Country
+}
+
+\date{Accepted XXX. Received YYY; in original form ZZZ}
+\pubyear{2026}
+
+\begin{document}
+\label{firstpage}
+\pagerange{\pageref{firstpage}--\pageref{lastpage}}
+\maketitle
+
+% ---------------------------------------------------------------------------------------------------------
+\begin{abstract}
+Narrow-band \Ha surveys of the Galactic plane continue to yield planetary nebula (PN) candidates, but candidate lists are contaminated by objects that resemble PNe in imaging, and spectroscopic confirmation is the bottleneck. We present a mimic-specific classification benchmark for IPHAS and \VPHAS imaging, with controls for spatial leakage and for survey, brightness and context shortcuts. From \Ha, $r$ and $i$ cutouts of HASH true PNe and of \HII regions, supernova remnants, reflection nebulae, symbiotic stars, post-AGB stars and HASH-rejected objects, 5345 PN and mimic images enter the benchmark after an automated defect screen. Evaluation uses four-fold cross-validation grouped by $5^\circ$ sky blocks and duplicate clusters, plus a locked test set. On the test set (1417 images) a composite-band ConvNeXt-T reaches a ROC area of $0.993$ [0.989, 0.996], \Ha-only ResNet and ConvNeXt networks $0.974$--$0.975$, a Faster R-CNN detector $0.981$ and eleven morphology indices $0.940$. Symbiotic stars, post-AGB stars and HASH-rejected objects are the most frequently misclassified mimics, faint PNe are missed more often, and the surroundings alone reach $0.78$. Matching PNe and mimics in \Ha signal-to-noise ratio lowers the \Ha-only test area by 0.026--0.028, and training on matched sets costs 0.005--0.017. Compact PNe of 2--6\,arcsec, scored without retraining, remain separable after matching (0.88--0.93 \Ha-only, 0.92--0.98 composite). Transfer from IPHAS to \VPHAS is weaker than the reverse; about half of this asymmetry disappears at equal training size. These results show how far imaging alone can rank candidates for spectroscopy, and where it cannot.
+\end{abstract}
+
+\begin{keywords}
+planetary nebulae: general -- methods: data analysis -- methods: statistical -- techniques: image processing -- surveys
+\end{keywords}
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Planetary nebulae trace the final stages of stars of roughly 1--8\,M$_\odot$, returning processed material to the interstellar medium and providing tests of mass loss, binary interaction and nebular shaping \citep{BalickFrank2002,KwitterHenry2022}. About 3800 Galactic PNe are known \citep{Parker2016,Sun2024}, fewer than population-synthesis estimates of the Galactic population \citep{MoeDeMarco2006}, and the gap is largest in the dusty, crowded Galactic plane. Narrow-band \Ha surveys were designed in part to close it. The AAO/UKST SuperCOSMOS \Ha Survey produced the MASH catalogues \citep{Parker2006,Miszalski2008}, and the INT Photometric \Ha Survey of the Northern Galactic Plane \citep[IPHAS;][]{Drew2005,Barentsen2014} and the VST Photometric \Ha Survey of the Southern Galactic Plane and Bulge \citep[\VPHAS;][]{Drew2014} have since provided arcsecond-resolution \Ha, $r$ and $i$ imaging across the plane, from which new PNe continue to be found \citep{Viironen2009,Sabin2014,Parker2022}.
+
+The difficulty is not finding \Ha emission but deciding what it is. Many classes of object resemble PNe in narrow-band imaging: compact and ultracompact \HII regions, fragments of supernova remnants (SNRs), nebulae around symbiotic binaries and post-AGB stars, emission-line stars, Str\"omgren zones and, at faint levels, reflection nebulae and filaments of the diffuse interstellar medium \citep{FrewParker2010}. Historical PN catalogues contain substantial fractions of such mimics, and the HASH database \citep{Parker2016} records objects once listed as PNe and later rejected. Definitive classification requires spectroscopy, using line ratios such as \NII/\Ha and \SII/\Ha \citep{Sabbadin1977,FrewParker2010}, together with multiwavelength data. Spectroscopy is expensive, so the practical problem is to rank imaging candidates so that follow-up time is spent on the most probable PNe.
+
+Convolutional networks are now an established tool for morphological classification in large imaging surveys, most extensively for galaxies \citep{Dieleman2015,HuertasCompany2023}, and they have recently been applied to this problem. \citet{Sun2024} trained a Swin-Transformer-based Mask R-CNN detector on IPHAS images of HASH PNe, reported 97.8 per cent recall on a validation set of 454 IPHAS PNe, and applied it to \VPHAS, returning $\sim$20\,000 detections and 815 new high-quality candidates. Spectroscopy of 31 of these showed 22 (71 per cent) to be true, likely or possible PNe, the remainder including emission-line galaxies, emission-line stars and an SNR fragment \citep{Li2024}. \citet{Serandour2026} trained YOLO detectors on IPHAS and \VPHAS composites from HiPS and reported an average precision of 0.979 in $k$-fold cross-validation, noting that \HII regions remain the main confusion in dense fields. Earlier, \citet{AwangIskandar2020} used ImageNet-pretrained networks to separate HASH true PNe from rejected objects in multiwavelength HASH images, and \citet{Akras2019} used classification trees on infrared colours to separate compact PNe from other \Ha emitters.
+
+These studies show that deep networks can find PN-like sources efficiently. They leave three questions open, which matter for using such models to prioritise spectroscopy. First, detection metrics are usually measured against PNe and generic sky, so they do not say how well a model separates PNe from the specific classes that contaminate candidate lists; the 71 per cent confirmation rate of \citet{Li2024} suggests this is the binding constraint. Second, images of the same object, overlapping fields and nearby objects can fall on both sides of a random split, and models can exploit survey, depth or position instead of morphology. Such leakage and shortcut learning are well documented in machine learning generally \citep{Geirhos2020,Kapoor2023} and in imaging applications where acquisition site correlates with label \citep{Zech2018}; spatially structured data require grouped validation \citep{Roberts2017}. Third, it is not known how much of the discrimination comes from information an astronomer would recognise, such as shell morphology and symmetry, and how much from cues that may not transfer between surveys \citep[cf.][]{DominguezSanchez2019}.
+
+Here we address the question: \emph{how well can \Ha survey imaging alone separate PNe from their principal mimic classes when evaluation is protected against spatial leakage and survey or brightness shortcuts, and which mimics and observing conditions limit it?} We build a PN-versus-mimic benchmark from IPHAS DR2 and \VPHAS DR4 imaging with an automated defect screen, sky-block-grouped cross-validation, a duplicate audit and a locked test set. We evaluate three convolutional architectures on \Ha alone and on the three-band composite, a Faster R-CNN detector on the same images, and non-deep baselines that use either interpretable morphology or only metadata and acquisition properties. We add controls that remove the object or its surroundings, cross-survey transfer tests at unequal and equal training size, brightness-matched evaluation and training, an evaluation on compact PNe, a mimic-type-resolved error analysis, and attribution maps quantified by image region. The contribution is a mimic-specific classification benchmark with leakage and shortcut controls, and a set of controlled results obtained with it, not a new architecture; we are not aware of earlier image-based PN studies that report mimic-resolved performance under spatially grouped validation with explicit shortcut controls, but several components (the networks, the detector, the morphology indices) are standard.
+
+Section~\ref{sec:data} describes the data and the benchmark construction, Section~\ref{sec:methods} the models, statistics and controls, Section~\ref{sec:results} the results, Section~\ref{sec:discussion} their interpretation, Section~\ref{sec:limits} the limitations, and Sections~\ref{sec:conclusions} and \ref{sec:future} the conclusions and future work.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Data}
+\label{sec:data}
+
+\subsection{Surveys and image access}
+\label{sec:surveys}
+
+IPHAS imaged $\sim$1800\,deg$^2$ of the northern Galactic plane ($|b|<5^\circ$, $29^\circ<\ell<215^\circ$) with the Wide Field Camera on the 2.5-m Isaac Newton Telescope in \Ha, $r$ and $i$ \citep{Drew2005,Barentsen2014}. \VPHAS covers the southern plane and bulge with OmegaCAM on the VLT Survey Telescope in $u$, $g$, $r$, $i$ and \Ha \citep{Drew2014}. We used the IPHAS DR2 and \VPHAS DR4 \Ha, $r$ and $i$ mosaics published as Hierarchical Progressive Surveys \citep[HiPS;][]{Fernique2015} by the Centre de Donn\'ees astronomiques de Strasbourg, and retrieved cutouts with the CDS \texttt{hips2fits} service. Each band was requested as an 8-bit image on a tangent-plane (TAN) projection, north up, at the same centre and field of view, and the three bands were stacked into a composite with red, green and blue channels equal to \Ha, $r$ and $i$. A position was assigned to IPHAS if $25^\circ\le\ell\le220^\circ$ and $|b|\le7^\circ$, and to \VPHAS if $\delta\le+6^\circ$ and $|b|\le12^\circ$; the image request decided coverage, and frames in which more than a small fraction of $8\times8$-pixel tiles were exactly constant in all three bands (the no-coverage fill value) were rejected.
+
+The HiPS products are display-oriented, not calibrated fluxes: pixel values are stretched 8-bit intensities, and background levels differ between fields and CCDs. Our measurements are therefore relative contrasts within a frame, not surface brightnesses, and we treat survey-to-survey differences in depth, seeing, pixel scale and stretch as a nuisance that the evaluation must expose (Section~\ref{sec:transfer}).
+
+\subsection{Positive class: true PNe}
+\label{sec:pne}
+
+PNe were taken from HASH \citep{Parker2016} with status `True' (PNstat\,=\,T), using the catalogued J2000 position and major diameter $D$. Objects with $D<6$\,arcsec were excluded, so the benchmark does not contain compact or star-like PNe (Section~\ref{sec:limits}). Each PN was imaged twice in independent $512\times512$-pixel frames. In each frame a square box of side $s = 1.15\,D$ was placed at a random position (at least 8 pixels from the edges) and with a random apparent size: the box covers a fraction $f\sim\mathcal{U}(0.12,0.50)$ of the frame side, so the field of view is $\Theta = \max(s/f,\,134\,\mathrm{arcsec})$ and the pixel scale is $\Theta/512$. Random placement and scale prevent the object position or apparent size within a frame from encoding the class. The pixel coordinates of the box were computed with the gnomonic projection, so that box and nebula coincide to within the catalogue accuracy.
+
+\subsection{Negative class: mimics}
+\label{sec:mimics}
+
+The mimic catalogue combined HASH-rejected objects (PNstat\,=\,N) with SIMBAD \citep{Wenger2000} objects of five types queried through its TAP service: \HII regions (otype \texttt{HII}), reflection nebulae (\texttt{RNe}), supernova remnants (\texttt{SNR}), symbiotic stars (\texttt{Sy*}) and post-AGB stars (\texttt{pA*}), including subtypes, inside the IPHAS and \VPHAS footprints. Galaxies were excluded because every frame lies in the plane. Any candidate within 30\,arcsec of a HASH true PN was removed. SIMBAD provides angular sizes for galaxies only, so for most mimics a diameter was drawn at random from the size distribution of the true PNe (these are flagged \texttt{diam\_source}\,=\,\texttt{sampled}); HASH-rejected objects keep their catalogued sizes where available. Mimics were then imaged exactly as the PNe (two frames each, same size and placement distributions). The sampled sizes mean that a mimic box is a PN-sized window centred on the catalogue position, not a measurement of the mimic's extent. This was deliberate, so that box size carries no class information, and it is confirmed by the size-only baseline (Section~\ref{sec:shortcuts}); its consequences for interpretation are discussed in Section~\ref{sec:limits}.
+
+The benchmark was built as a three-class detection data set; 1600 sky frames without catalogued objects were also produced for detector training but are not used in the PN-versus-mimic task reported here.
+
+\subsection{Defect screening}
+\label{sec:qc}
+
+HiPS mosaics contain artefacts that a network can learn: no-coverage holes and fill rectangles, clipped patches, background seams between fields or CCDs, saturated JPEG blocks in one band, and linear streaks. We wrote an automated detector for these five categories, inspected its output on contact sheets, and applied it to every frame. The final screen flagged 20.7 per cent of frames. Flagged frames were re-requested with a new random placement; 355 frames could not be repaired (no coverage at the shifted position, or a defect covering the target) and were dropped. After screening, 6955 frames remain, none of which is flagged. In the PN-versus-mimic benchmark, the defect detector is also used to define an `artefact' region in the attribution analysis (Section~\ref{sec:gradcam}) and to inject synthetic defects as a robustness test (Section~\ref{sec:defects}).
+
+\subsection{Splits, leakage audit and benchmark composition}
+\label{sec:splits}
+
+The sky was divided into $5^\circ\times5^\circ$ blocks in $(\ell,b)$. Related observations were merged into clusters by four criteria: identical object name (the two frames of one object); catalogue positions closer than $\max(10\,\mathrm{arcsec},\,D/2)$, capped at 120\,arcsec, which catches an object listed both as a PN and as a mimic; frames that share more than 25 per cent of the smaller frame's area; and near-identical surroundings, defined as a 64-bit difference hash of the \Ha image around the object (object blanked, $4\times$ the box) within 4 bits together with a thumbnail correlation above 0.95. Groups were formed as the union of sky block and cluster membership. A locked test set was drawn as one fold of a stratified group $k$-fold split (four folds; strata = class and mimic type), and the remaining development data were split into four cross-validation (CV) folds in the same way. Any cluster that appeared in more than one held-out partition, or that contained both a PN and a mimic, was excluded everywhere; three clusters (ten images) were excluded, and no pixel-level duplicates crossed partitions.
+
+The benchmark contains 5345 PN and mimic images: 3928 in the CV folds and 1417 (26.5 per cent) in the locked test set. The CV images comprise 2154 PN images and 1774 mimic images (Table~\ref{tab:mimics}): 508 \HII regions, 479 SNRs, 388 reflection nebulae, 179 symbiotic stars, 139 post-AGB stars and 81 HASH-rejected objects. All model selection, including early stopping and every threshold and setting, used development data only. The test set was first scored after all choices were fixed (Section~\ref{sec:overall}). It was then scored a second time, by six models retrained on brightness-matched development sets (Section~\ref{sec:matchtrain}). This second use is reported as a sensitivity analysis and changed no choice made for the original models, but the test set is no longer strictly single-use, and its results should be read with that in mind.
+
+\begin{table*}
+\centering
+\caption{Errors by mimic type for the \Ha ConvNeXt-T (grouped CV). FP: fraction called PN at $p\ge0.5$ (Wilson 95 per cent interval); $\bar{p}$: mean $P(\mathrm{PN})$; \auc: PNe (2154 images) against that type only.}
+\label{tab:mimics}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrccc}
+\toprule
+Mimic type & $N$ & FP & $\bar{p}$ & \auc \\
+\midrule
+HASH-rejected & 81 & 0.21 [0.14, 0.31] & 0.27 & 0.942 [0.908, 0.969] \\
+Symbiotic star & 179 & 0.17 [0.12, 0.23] & 0.21 & 0.962 [0.949, 0.975] \\
+Post-AGB star & 139 & 0.11 [0.07, 0.17] & 0.16 & 0.971 [0.951, 0.986] \\
+Reflection nebula & 388 & 0.06 [0.04, 0.09] & 0.09 & 0.985 [0.977, 0.991] \\
+\HII region & 508 & 0.04 [0.03, 0.06] & 0.08 & 0.988 [0.983, 0.992] \\
+SNR & 479 & 0.03 [0.02, 0.05] & 0.09 & 0.984 [0.978, 0.990] \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+For the cross-survey test (Section~\ref{sec:transfer}), development images were split by survey; objects at $25^\circ\le\ell\le45^\circ$, where IPHAS and \VPHAS overlap, were removed, so that training and test sets are separated both on the sky and in instrument. This yields 844 IPHAS test images (training on \VPHAS) and 2667 \VPHAS test images (training on IPHAS).
+
+% ---------------------------------------------------------------------------------------------------------
+\subsection{Compact-object set}
+\label{sec:compact}
+
+The main benchmark contains no PNe smaller than 6\,arcsec. To test the compact regime we built a separate set from HASH true PNe with $2\le D<6$\,arcsec inside the survey footprints, together with HASH-rejected and SIMBAD mimics whose box sizes were drawn from the same 2--6\,arcsec range, following the procedures of Sections~\ref{sec:pne} and \ref{sec:mimics}. Any object within 30\,arcsec of an object in the main PN or mimic catalogues was removed, so the two sets share no positions. Because the default field of view would make compact boxes only a few pixels across, these frames use a minimum field of view of 60\,arcsec and keep boxes down to 12 pixels. % TODO: confirm with the build log that the defect screen was applied to the compact frames, and give the number of distinct objects.
+The set contains 775 frames, 474 of PNe and 301 of mimics. Its objects come from the same catalogues as the main benchmark, so it tests object size rather than providing an independent sample.
+
+\section{Methods}
+\label{sec:methods}
+
+\subsection{Classifier input}
+\label{sec:input}
+
+For each labelled object we extracted a square crop centred on the box, of side $2.5\,s$ (minimum 64 pixels; regions beyond the frame edge are reflect-padded), and resampled it to $224\times224$ pixels. The object therefore occupies a fixed fraction of the input, which removes absolute size and frame position as cues; angular size is studied afterwards as an error-analysis variable. In the \Ha-only configuration (denoted \Ha below) the red channel was replicated into three channels to match ImageNet-pretrained weights; in the composite configuration (\Ha, $r$, $i$) all three bands were used. No per-crop stretch was applied.
+
+\subsection{Network architectures and training}
+\label{sec:cnn}
+
+We used ResNet-18 and ResNet-50 \citep{He2016} and ConvNeXt-Tiny \citep[ConvNeXt-T;][]{Liu2022}, initialised from ImageNet weights \citep{Deng2009}, with a new binary head and dropout 0.2, implemented in PyTorch \citep{Paszke2019}. The networks output $p_i = P(\mathrm{PN}\mid x_i)$ and were trained by minimising the label-smoothed binary cross-entropy \citep{Szegedy2016}
+\begin{equation}
+\mathcal{L} = -\frac{1}{N}\sum_{i=1}^{N}\left[\tilde{y}_i\ln p_i + (1-\tilde{y}_i)\ln(1-p_i)\right],
+\label{eq:loss}
+\end{equation}
+where $\tilde{y}_i = (1-\epsilon)\,y_i + \epsilon/2$ is the smoothed label, $y_i\in\{0,1\}$ the label (1 = PN), $N$ the batch size and $\epsilon=0.05$. Optimisation used AdamW \citep{Loshchilov2019} with learning rate $3\times10^{-4}$ for the head and $3\times10^{-5}$ for the backbone, weight decay 0.05, one warm-up epoch followed by cosine decay, batch size 64, mixed precision and at most 30 epochs. Batches were sampled so that PNe and mimics appear equally often, and mimic types equally often within the mimics. Augmentation consisted of horizontal and vertical flips and $90^\circ$ rotations (the sky has no preferred orientation), crop-scale and crop-centre jitter of 10 and 5 per cent, and brightness, contrast and gamma perturbations of $\pm10$ per cent. Early stopping (patience six epochs) used the ROC area on an inner validation set of 15 per cent of the training part, split by group, so the held-out fold was never used for any decision. At evaluation the eight flip/rotation variants were averaged. Seed 42 was used throughout unless stated otherwise.
+
+\subsection{Object detector}
+\label{sec:detector}
+
+As a reference representing the detection approach of recent work \citep{Sun2024,Serandour2026}, we trained a Faster R-CNN \citep{Ren2017} with a ResNet-50 feature pyramid backbone \citep{Lin2017} (torchvision v2 weights pre-trained on COCO) on the whole $512\times512$ composite frames, resized to 800 pixels, with PN and mimic as object classes. Training used stochastic gradient descent (learning rate 0.005, momentum 0.9, weight decay $10^{-4}$, batch size 8, up to 40 epochs, three trainable backbone stages) with the same flip and rotation augmentation. The detector was trained and evaluated on the same CV folds and locked test set as the classifiers, using PN and mimic frames only; the sky frames were not used because the original three-class split file could not be recovered. Unlike the classifiers, the detector used its validation fold for early stopping on the PN average precision (patience 8), which makes its CV estimate mildly optimistic. To compare it with the classifiers object by object, we define the detector score of a labelled object as the highest PN-class score among detections overlapping its box with intersection-over-union $\ge0.1$, and zero if there is none.
+
+\subsection{Non-deep baselines}
+\label{sec:baselines}
+
+Gradient-boosted decision trees \citep[\texttt{HistGradientBoostingClassifier}, 200 iterations, learning rate 0.05;][]{Friedman2001,Pedregosa2011} were trained on the same folds with five feature sets: \emph{metadata} ($|b|$, $\ell$, survey, field of view, pixel scale); \emph{acquisition} (survey, defect-screen verdict and category, and the median, robust spread and fraction of pixels above $3\sigma$ and $6\sigma$ in \Ha and $r$, all measured outside the object); \emph{size} (log catalogue box size in arcsec); \emph{metadata\,+\,size}; and \emph{morphology}. The metadata and acquisition sets ask whether the class can be guessed from where and how a frame was taken rather than from the nebula.
+
+The morphology set consists of eleven indices measured on the \Ha band (Table~\ref{tab:morph}). The crop is resampled so that the box is 64 pixels across, smoothed with a $3\times3$ boxcar, and normalised as $I = (S-\tilde{S}_\mathrm{sky})/\sigma_\mathrm{sky}$, where $S$ is the smoothed intensity and $\tilde{S}_\mathrm{sky}$, $\sigma_\mathrm{sky}$ are the robust median and spread at radii $r>2R$; $R = s/2.3$ is the nominal nebular radius (half the catalogue diameter). With $I_+=\max(I,0)$ and $\langle\cdot\rangle_A$ the mean over annulus $A$ (radii in units of $R$), the indices are
+\begin{align}
+C &= \frac{\sum_{r<0.5} I_+}{\sum_{r<1} I_+}, \qquad
+\mathcal{R} = \frac{\langle I_+\rangle_{0.5\le r<1}}{\langle I_+\rangle_{r<0.3}+0.1}, \nonumber\\
+\mathcal{S} &= \frac{\sum_{r<1}|I - I_{180}|}{\sum_{r<1}|I|}, \qquad
+\mathcal{E} = \frac{\langle I_+\rangle_{0.8\le r<1}+0.1}{\langle I_+\rangle_{1\le r<1.3}+0.1}, \label{eq:morph}\\
+F &= \frac{\#\{r<1:\,I>3\}}{\#\{r<1\}}, \qquad
+O = \frac{\#\{1.3\le r<2:\,I_9>2.5\}}{\#\{1.3\le r<2\}}, \nonumber
+\end{align}
+for the concentration $C$, ring index $\mathcal{R}$, point asymmetry $\mathcal{S}$ ($I_{180}$ is the image rotated by $180^\circ$ about the box centre), edge sharpness $\mathcal{E}$, filling factor $F$ and outer diffuse emission $O$ ($I_9$ is the image smoothed with a $9\times9$ boxcar and normalised in the same way). The remaining indices are the peak signal-to-noise ratio $\max_{r<1} I$; the axis ratio $q=\sqrt{\lambda_2/\lambda_1}$ from the eigenvalues of the $I_+$-weighted second-moment tensor inside $R$; the Gini coefficient of $I_+$ inside $R$; the central peak, $\langle I_+\rangle$ within $0.12\,s$ of the centre divided by $\langle I_+\rangle_{r<1}+0.1$; and the clumpiness, the positive residual after $5\times5$ boxcar smoothing divided by $\sum_{r<1}I_+$. The additive constants (0.1) regularise ratios when the denominator is consistent with zero. The indices encode properties traditionally used to recognise PNe by eye: a bounded, often point-symmetric shell with a defined edge, sometimes limb-brightened or with a central star, as opposed to the irregular, extended and clumpy emission of \HII regions \citep{FrewParker2010}.
+
+\begin{table}
+\centering
+\caption{Single-index separation of PNe and \HII regions (grouped CV). \auc$<0.5$ means lower in PNe. $\rho$: Spearman correlation with the \Ha ConvNeXt-T score within each class. Definitions in Section~\ref{sec:baselines}.}
+\label{tab:morph}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+Index & \auc & \multicolumn{2}{c}{median} & \multicolumn{2}{c}{$\rho$} \\
+ & & PN & \HII & PN & \HII \\
+\midrule
+Filling factor $F$ & 0.942 & 0.81 & 0.05 & 0.29 & 0.34 \\
+Point asymmetry $\mathcal{S}$ & 0.095 & 0.55 & 1.53 & $-0.27$ & 0.09 \\
+Clumpiness & 0.169 & 0.03 & 0.20 & $-0.24$ & 0.00 \\
+Edge sharpness $\mathcal{E}$ & 0.815 & 2.03 & 0.99 & 0.21 & $-0.01$ \\
+Peak S/N & 0.787 & 60.75 & 17.17 & 0.07 & 0.38 \\
+Central peak & 0.785 & 1.30 & 0.40 & $-0.04$ & 0.00 \\
+Axis ratio $q$ & 0.770 & 0.87 & 0.73 & 0.10 & $-0.11$ \\
+Gini coefficient & 0.254 & 0.43 & 0.60 & $-0.31$ & 0.30 \\
+Concentration $C$ & 0.723 & 0.33 & 0.21 & $-0.02$ & 0.03 \\
+Outer emission $O$ & 0.716 & 0.16 & 0.09 & 0.14 & 0.30 \\
+Ring index $\mathcal{R}$ & 0.344 & 0.67 & 1.14 & 0.05 & 0.13 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Performance metrics and uncertainties}
+\label{sec:stats}
+
+The primary metric is the area under the receiver operating characteristic curve \citep{HanleyMcNeil1982,Fawcett2006},
+\begin{equation}
+\auc = \frac{1}{n_+ n_-}\sum_{i\in\mathrm{PN}}\sum_{j\in\mathrm{mimic}}\left[\mathbb{1}(p_i>p_j) + \tfrac{1}{2}\mathbb{1}(p_i=p_j)\right],
+\label{eq:auc}
+\end{equation}
+the probability that a randomly chosen PN scores above a randomly chosen mimic, where $n_+$ and $n_-$ are the numbers of PN and mimic images. It is independent of the class ratio and of any threshold, which suits a ranking task. We also report the balanced accuracy at $p=0.5$, and the PN recall at the threshold where 5 per cent of mimics are called PN. CV metrics are computed on the pooled held-out predictions of the four folds (3928 images); per-fold means and standard deviations are also given.
+
+Uncertainties are 95 per cent percentile intervals from a group bootstrap \citep{Efron1979} with 1000 resamples, in which object groups (both frames of an object) are drawn with replacement, so that correlated images are not treated as independent. Model comparisons use the paired difference $\dauc = \auc_a - \auc_b$ computed on the same resampled images, so that sampling noise common to both models cancels. We describe a difference as significant when its 95 per cent interval excludes zero; with many comparisons, intervals that only just exclude zero should be read with caution. Proportions in small subsets (e.g. the fraction of a mimic type called PN) use Wilson intervals \citep{Wilson1927}.
+
+\subsection{Leakage and shortcut controls}
+\label{sec:controls}
+
+Four controls measure how much of the performance can be attributed to anything other than nebular appearance. (i) A \emph{random split}: the same models trained on a plain image-level four-fold split that ignores objects and sky; the gap to the grouped CV measures how much duplicate and neighbour leakage would inflate an ungrouped benchmark. (ii) \emph{Background-only} networks: the object box, enlarged by 15 per cent of its side, is replaced by sky noise matched to the local background, in training and evaluation. (iii) \emph{Object-only} networks: everything outside the enlarged box is replaced by sky noise. (iv) A \emph{linear survey probe}: logistic regression on the penultimate-layer embedding of the \Ha networks, trained with grouped CV to predict the survey (IPHAS or \VPHAS). Together with the metadata and acquisition baselines, these controls separate information carried by the object, by its surroundings, and by the survey.
+
+\subsection{Brightness-matched evaluation and training}
+\label{sec:matchmethod}
+
+To remove \Ha brightness as a cue, each image of the smaller class was paired with the nearest unused image of the other class in $\mathrm{sign}(x)\log_{10}(1+|x|)$, with $x$ the S/N of Eq.~(\ref{eq:snr}), greedily, without replacement and within a caliper of 0.10; unpaired images were dropped. A second matching used S/N and $\log_{10}$ of the object size together (caliper 0.15 in that plane), and a third repeated the S/N matching within each mimic type. Matched sets were scored with the existing predictions, with group-bootstrap intervals as in Section~\ref{sec:stats}. Two checks show whether the matching worked: the area obtained by using S/N itself as the score, which should fall to $\approx0.5$, and the standardised mean difference (SMD) of S/N between the classes, for which $|\mathrm{SMD}|<0.1$ indicates good balance.
+
+For matched training, the same rule was applied to the whole development set, and the six networks of Table~\ref{tab:leaderboard} were retrained on the matched subset with otherwise unchanged settings and evaluated on all 1417 test images, so that their test areas are directly comparable with the original ones. Matched training was not repeated within the CV folds.
+
+\subsection{Compact-object scoring}
+\label{sec:compactmethod}
+
+The four CV fold models of each network were applied to the compact set without retraining. Each frame was scored with the mean probability of those fold models whose training folds did not contain that object's $5^\circ$ sky block, so that no score comes from a model trained on objects in the same block. Areas were computed with and without the matching above, with intervals from a bootstrap over objects.
+
+\subsection{Equal-size survey training}
+\label{sec:eqmethod}
+
+The transfer test of Section~\ref{sec:transfer} trains each direction on a different number of images (about three times more \VPHAS than IPHAS images). To separate survey effects from training size, we drew five random partitions of the development images outside the overlap zone. In each partition, 30 per cent of the clusters of each survey were held out as a same-survey test part, and the rest was subsampled at random to exactly the same numbers of PNe and of mimics for both surveys. % TODO: give the training numbers per draw (p23_equal_size_draws.csv).
+Each \Ha-only network, with the settings of Section~\ref{sec:cnn}, was trained on one survey and evaluated both on that survey's held-out part (within-survey area) and on all development images of the other survey (cross-survey area). The locked test set was not used. One training seed was used per partition; the partitions share images, so the spread over partitions measures sensitivity to the partition, not a confidence interval.
+
+\subsection{Error analysis}
+\label{sec:erroranalysis}
+
+Errors of the reference \Ha ConvNeXt-T model at $p=0.5$ were analysed by mimic type, by catalogue diameter (PNe, and mimics only where the catalogue gives a size), and by \Ha detectability. Detectability is a contrast signal-to-noise ratio measured on the \Ha band of the full frame,
+\begin{equation}
+\mathrm{S/N} = \frac{\overline{S}_\mathrm{core} - \tilde{S}_\mathrm{ring}}{\max(1.4826\,\mathrm{MAD}_\mathrm{ring},\,1)},
+\label{eq:snr}
+\end{equation}
+where $\overline{S}_\mathrm{core}$ is the mean grey level within $0.35\,s$ of the box centre and $\tilde{S}_\mathrm{ring}$ and $\mathrm{MAD}_\mathrm{ring}$ are the median and median absolute deviation in an annulus from $0.75\,s$ to $1.25\,s$; the floor of one grey level prevents division by zero in clipped backgrounds. For star-like mimics with sampled box sizes this quantity is nominal. Adjusted effects on missed PNe were estimated by logistic regression of the miss indicator on standardised $\log D$ and $\log(\mathrm{S/N})$ and on survey, with group-bootstrap intervals on the odds ratios.
+
+For each mimic type with at least five false positives we computed, for every morphology index $k$, the shift
+\begin{equation}
+\xi_k = \frac{\tilde{m}_k^{\mathrm{FP}} - \tilde{m}_k^{\mathrm{TN}}}{\tilde{m}_k^{\mathrm{PN}} - \tilde{m}_k^{\mathrm{TN}}},
+\label{eq:shift}
+\end{equation}
+where $\tilde{m}_k$ is the median of index $k$ among the mimics of that type called PN (FP), those correctly rejected (TN), and all PNe. $\xi_k=0$ means the false positives look like the rest of their type, $\xi_k=1$ that they look like PNe in that index; values well above one arise when the denominator is small and indicate that the false positives lie beyond the PN median.
+
+\subsection{Attribution maps}
+\label{sec:gradcam}
+
+We computed Grad-CAM maps \citep{Selvaraju2017} for every CV held-out image and the three \Ha networks. Each crop was partitioned into seven exclusive regions, assigned in priority order: \emph{artefact} (pixels flagged by the defect detector and reflect-padding beyond the frame edge); \emph{central} (a disc of radius $\max(2.5\,\mathrm{px},\,0.12\,s)$ at the box centre, where a central star would lie); \emph{boundary} (a band of $\approx$5 per cent of $s$ along the edge of the object emission mask); \emph{shell} (the rest of the object mask); \emph{stars} (compact sources outside the object); \emph{diffuse} (extended emission outside the object, smoothed \Ha above sky\,+\,2.5$\sigma$); and \emph{background}. The object mask is the smoothed \Ha above sky\,+\,$3\sigma$ within $0.6\,s$ of the centre, with holes filled; where nothing is found (4 per cent of images), the catalogue disc is used. For region $k$ the enrichment is
+\begin{equation}
+\eta_k = \frac{\sum_{\mathbf{x}\in k} G(\mathbf{x}) \big/ \sum_{\mathbf{x}} G(\mathbf{x})}{A_k/A},
+\label{eq:enrich}
+\end{equation}
+where $G$ is the Grad-CAM map, $A_k$ the area of the region and $A$ that of the crop; $\eta_k=1$ means attention proportional to area. As a faithfulness check \citep[cf.][]{Adebayo2018} we replaced the 20 per cent of pixels with the highest $G$ by sky noise and recorded the drop in the predicted-class probability, and compared it with replacing a random 20 per cent.
+
+\subsection{Robustness to survey defects}
+\label{sec:defectsmethod}
+
+To test sensitivity to artefacts that survive screening in practice, each held-out image was also scored with a synthetic no-data strip, a clipped saturated block or a background seam pasted outside the object, and we report the resulting \auc and the mean absolute change in $p$.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+
+\subsection{Overall performance}
+\label{sec:overall}
+
+Table~\ref{tab:leaderboard} and Fig.~\ref{fig:leaderboard} summarise performance in grouped CV and on the locked test set. In CV the composite networks reach $\auc=0.983$--$0.988$ and the \Ha-only networks $0.974$--$0.980$; ConvNeXt-T is the best \Ha-only model ($0.980$ [0.975, 0.985]), and ResNet-18 and ResNet-50 are lower by 0.003 [0.000, 0.006] and 0.006 [0.003, 0.010]. Fold-to-fold standard deviations are 0.004--0.007. At a 5 per cent mimic false-positive rate the \Ha ConvNeXt-T recovers 91.2 per cent of PNe in CV, and the composite ConvNeXt-T 96.2 per cent. The pooled ROC curves (Fig.~\ref{fig:roc}) show that all networks reach PN recall above 0.9 at mimic false-positive rates of a few per cent, and differ mainly in that regime.
+
+\begin{table*}
+\centering
+\caption{PN-versus-mimic performance. CV: pooled held-out predictions of four grouped folds (3928 images); test: locked test set (1417 images; see Section~\ref{sec:splits} on its second use). \auc is the ROC area with 95 per cent group-bootstrap interval; $\sigma_\mathrm{fold}$ the standard deviation of the per-fold area; BA the balanced accuracy at $p=0.5$; $R_{5}$ the PN recall at 5 per cent mimic false-positive rate. `\Ha' models see the \Ha band only, `comp.' the \Ha, $r$, $i$ composite. Object-only and background-only controls and the size baseline were evaluated in CV only, or are listed for completeness.}
+\label{tab:leaderboard}
+\begin{tabular}{llccccccc}
+\toprule
+ & & \multicolumn{4}{c}{grouped CV} & \multicolumn{3}{c}{locked test} \\
+Model & Input & \auc & $\sigma_\mathrm{fold}$ & BA & $R_{5}$ & \auc & BA & $R_{5}$ \\
+\midrule
+ConvNeXt-T & comp. & 0.988 [0.983, 0.992] & 0.007 & 0.956 & 0.962 & 0.993 [0.989, 0.996] & 0.955 & 0.957 \\
+ResNet-18 & comp. & 0.987 [0.982, 0.991] & 0.005 & 0.950 & 0.952 & 0.990 [0.983, 0.996] & 0.959 & 0.959 \\
+ResNet-50 & comp. & 0.983 [0.977, 0.988] & 0.005 & 0.947 & 0.943 & 0.984 [0.977, 0.991] & 0.939 & 0.934 \\
+Faster R-CNN & comp., full frame & 0.989 [0.985, 0.992] & 0.004 & 0.959 & 0.968 & 0.981 [0.972, 0.989] & 0.957 & 0.960 \\
+ConvNeXt-T & \Ha & 0.980 [0.975, 0.985] & 0.007 & 0.935 & 0.912 & 0.975 [0.963, 0.984] & 0.919 & 0.881 \\
+ResNet-18 & \Ha & 0.977 [0.971, 0.982] & 0.007 & 0.927 & 0.894 & 0.974 [0.964, 0.983] & 0.929 & 0.910 \\
+ResNet-50 & \Ha & 0.974 [0.968, 0.980] & 0.004 & 0.922 & 0.884 & 0.974 [0.964, 0.982] & 0.919 & 0.879 \\
+GBM & morphology & 0.956 [0.947, 0.963] & 0.011 & 0.887 & 0.773 & 0.940 [0.923, 0.956] & 0.885 & 0.742 \\
+GBM & acquisition & 0.775 [0.756, 0.793] & 0.016 & 0.700 & 0.229 & 0.856 [0.830, 0.884] & 0.763 & 0.295 \\
+GBM & metadata\,+\,size & 0.746 [0.724, 0.767] & 0.018 & 0.692 & 0.143 & 0.835 [0.803, 0.867] & 0.763 & 0.248 \\
+GBM & metadata & 0.743 [0.720, 0.763] & 0.020 & 0.682 & 0.158 & 0.828 [0.799, 0.860] & 0.746 & 0.309 \\
+GBM & size & 0.474 [0.450, 0.498] & 0.030 & 0.490 & 0.024 & 0.479 [0.440, 0.520] & 0.506 & 0.035 \\
+\midrule
+ConvNeXt-T & \Ha, object only & 0.980 [0.974, 0.985] & 0.004 & 0.941 & 0.923 & -- & -- & -- \\
+ResNet-50 & \Ha, object only & 0.975 [0.969, 0.981] & 0.006 & 0.931 & 0.903 & -- & -- & -- \\
+ConvNeXt-T & \Ha, background only & 0.780 [0.761, 0.801] & 0.015 & 0.694 & 0.260 & -- & -- & -- \\
+ResNet-50 & \Ha, background only & 0.778 [0.758, 0.798] & 0.019 & 0.699 & 0.219 & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}
+\centering
+\includegraphics[width=\textwidth]{figures/fig_leaderboard.pdf}
+\caption{ROC area for PN versus mimic classification with 95 per cent group-bootstrap intervals. Filled circles: pooled grouped four-fold CV (3928 images); open squares: locked test set (1417 images). Colours denote composite (\Ha, $r$, $i$) networks (orange), \Ha-only networks including object-only controls (blue), the Faster R-CNN detector (green), background-only controls (pink) and gradient-boosted trees (grey). The right panel enlarges $\auc\ge0.955$. The size-only baseline ($\auc=0.47$) is omitted for clarity (Table~\ref{tab:leaderboard}).}
+\label{fig:leaderboard}
+\end{figure*}
+
+\begin{figure}
+\centering
+\includegraphics[width=\columnwidth]{figures/roc_cv.png}
+\caption{Pooled grouped-CV ROC curves for the detector, the composite and \Ha-only networks and the object-only controls (3928 held-out images). The dotted line is chance. Curves differ mainly at mimic false-positive rates below 0.1. % TODO: replace with figures/fig_roc.pdf (make_figures.py --roc runs_bench/bench_v2_clean) for a zoomed, vector version.
+}
+\label{fig:roc}
+\end{figure}
+
+On the locked test set, scored with models trained on all development data, the composite ConvNeXt-T reaches $\auc=0.993$ [0.989, 0.996] and the three \Ha-only networks $0.974$--$0.975$. For every network the test value lies within 0.01 of its CV value (differences between $-0.006$ and $+0.005$), so the CV estimates held on sky blocks never used in training or model selection. The composite exceeds the \Ha-only ConvNeXt-T on the test set by $\dauc=0.018$ [0.009, 0.029], and composite ResNet-18 by 0.015 [0.006, 0.026]; for ResNet-50 the difference, 0.010 [$-0.001$, 0.020], is not significant. The three \Ha-only architectures are statistically indistinguishable on the test set ($|\dauc|\le0.001$).
+
+The detector reaches $\auc=0.989$ [0.985, 0.992] in CV and $0.981$ [0.972, 0.989] on the test set. It placed a box (any class) on 99.8 per cent of PN frames and 81.2 per cent of mimic frames. In CV, on the same images, it is not distinguishable from the composite ConvNeXt-T and ResNet-18, which receive the same bands ($\dauc=-0.001$ [$-0.005$, 0.002] and $-0.002$ [$-0.006$, 0.001]), and exceeds the \Ha-only ConvNeXt-T by 0.009 [0.004, 0.013]. On the test set, its advantage over the \Ha-only ConvNeXt-T, $0.006$ [$-0.004$, 0.018], is not significant; its test value is 0.008 below its CV value, consistent with the mild optimism of selecting its epoch on the validation fold (Section~\ref{sec:detector}). Using $P(\mathrm{PN})/[P(\mathrm{PN})+P(\mathrm{mimic})]$ at the box instead of the PN-class score gives a CV area of 0.986.
+
+\subsection{Interpretable morphology}
+\label{sec:morphresults}
+
+Boosted trees on the eleven morphology indices reach $\auc=0.956$ [0.947, 0.963] in CV and $0.940$ [0.923, 0.956] on the test set, below the \Ha networks by $0.024$ [0.018, 0.032] (CV) and $0.035$ [0.021, 0.050] (test), but far above every baseline that does not see the nebula. Restricted to PNe and \HII regions, the morphology classifier reaches 0.978 [0.967, 0.987] against 0.988 [0.983, 0.992] for the reference network on the same images.
+
+Individually (Table~\ref{tab:morph}, Fig.~\ref{fig:morph}), the indices that best separate PNe from \HII regions are the filling factor ($\auc=0.942$; medians 0.81 for PNe and 0.05 for \HII regions), the point asymmetry ($\auc=0.095$, i.e. lower in PNe; medians 0.55 and 1.53), the clumpiness ($0.169$; 0.03 and 0.20) and the edge sharpness ($0.815$; 2.03 and 0.99). PNe also have higher peak S/N (medians 60.8 and 17.2), stronger central peaks, rounder outlines (axis ratio 0.87 against 0.73) and lower Gini coefficients. The ring index is lower in PNe ($\auc=0.344$; medians 0.67 and 1.14), opposite to the naive expectation of limb-brightened shells. Within each class the indices correlate only weakly with the network score (Spearman $|\rho|\le0.38$), with point asymmetry ($\rho=-0.27$), Gini coefficient ($-0.31$) and clumpiness ($-0.24$) the strongest within PNe.
+
+\begin{figure}
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_morphology.pdf}
+\caption{Single-index ROC area for separating PNe from \HII regions (grouped CV) with 95 per cent bootstrap intervals, sorted by distance from 0.5 (dotted line). Blue: index higher in PNe; orange: lower in PNe.}
+\label{fig:morph}
+\end{figure}
+
+\subsection{Leakage and shortcut controls}
+\label{sec:shortcuts}
+
+The random image-level split inflates the \Ha networks only slightly, from $0.980$ to $0.991$ (ConvNeXt-T) and from $0.974$ to $0.984$ (ResNet-50), but inflates the metadata baseline from $0.743$ to $0.851$ and the metadata\,+\,size baseline from $0.746$ to $0.874$ (Table~\ref{tab:controls}). Position-based features thus profit most from leakage between neighbouring objects, which grouped validation removes.
+
+\begin{table}
+\centering
+\caption{Leakage and shortcut controls (grouped CV unless stated). Random split: image-level split ignoring objects and sky; the gap is the inflation an ungrouped benchmark would show. Survey probe: \auc of a linear classifier predicting the survey from the network embedding.}
+\label{tab:controls}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcc}
+\toprule
+Model & grouped \auc & random-split \auc \\
+\midrule
+ConvNeXt-T (\Ha) & 0.980 & 0.991 \\
+ResNet-50 (\Ha) & 0.974 & 0.984 \\
+GBM morphology & 0.956 & 0.977 \\
+GBM acquisition & 0.775 & 0.801 \\
+GBM metadata\,+\,size & 0.746 & 0.874 \\
+GBM metadata & 0.743 & 0.851 \\
+GBM size & 0.474 & 0.513 \\
+\midrule
+\multicolumn{3}{l}{Survey decodable from embedding (linear probe, \auc):} \\
+\multicolumn{3}{l}{\quad ConvNeXt-T 0.872; ResNet-18 0.861; ResNet-50 0.857} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Without the nebula, class information remains but is limited. Metadata alone gives $\auc=0.743$ [0.720, 0.763] in CV and acquisition properties $0.775$ [0.756, 0.793]; the size-only baseline gives $0.474$ [0.450, 0.498], confirming that box size carries no usable class information. The background-only networks, which see the surroundings but not the object, reach $0.780$ [0.761, 0.801] (ConvNeXt-T) and $0.778$ [0.758, 0.798] (ResNet-50). Conversely, the object-only networks match the unmasked ones (ConvNeXt-T $0.980$ in both cases; ResNet-50 $0.975$ against $0.974$). The survey can be decoded from the \Ha embeddings by a linear probe with $\auc=0.857$--$0.872$.
+
+The metadata and acquisition baselines behave differently on the test set from the networks: their test areas exceed CV by 0.080--0.089 (metadata 0.828, metadata\,+\,size 0.835, acquisition 0.856), whereas every network and the morphology baseline changed by less than 0.02. The relation between position or acquisition and class therefore differs between the test sky blocks and the development sky blocks, while the morphology-based relation does not.
+
+\subsection{Transfer between surveys}
+\label{sec:transfer}
+
+Training on \VPHAS and testing on IPHAS gives $\auc=0.974$ [0.955, 0.988], 0.978 [0.968, 0.987] and 0.961 [0.944, 0.975] for ConvNeXt-T, ResNet-18 and ResNet-50, close to the 0.980--0.987 obtained by CV within IPHAS (Fig.~\ref{fig:transfer}, Table~\ref{tab:transfer}). The reverse direction, training on IPHAS and testing on \VPHAS, gives 0.890 [0.873, 0.905], 0.918 [0.904, 0.931] and 0.893 [0.878, 0.909], against 0.971--0.978 within \VPHAS. Because the two training sets differ in size, Section~\ref{sec:eqsurvey} repeats the comparison with equal numbers of training images.
+% Seed repeats: from the project's seed_summary (not in report.md); confirm before submission.
+Repeating both directions with four random seeds gave mean areas of 0.975, 0.981 and 0.971 (\VPHAS$\rightarrow$IPHAS) and 0.927, 0.917 and 0.881 (IPHAS$\rightarrow$\VPHAS) for ConvNeXt-T, ResNet-18 and ResNet-50, with seed-to-seed standard deviations of 0.025--0.027 in the IPHAS$\rightarrow$\VPHAS direction for ConvNeXt-T and ResNet-50; the asymmetry is therefore robust, but single-seed values in the weaker direction are uncertain at the $\pm0.03$ level. The morphology baseline transfers with smaller losses (0.962 and 0.924), whereas the acquisition baseline falls to 0.724 and 0.605 and the metadata baseline to 0.585 and 0.705.
+
+\begin{table}
+\centering
+\caption{Cross-survey transfer. External: trained on one survey's development images, tested on the other's, with the overlap zone $25^\circ\le\ell\le45^\circ$ removed (844 IPHAS or 2667 \VPHAS test images). CV: grouped CV within the test survey. V$\rightarrow$I: trained on \VPHAS, tested on IPHAS; I$\rightarrow$V the reverse. Single training seed.}
+\label{tab:transfer}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{V$\rightarrow$I} & \multicolumn{2}{c}{I$\rightarrow$V} \\
+Model & ext. & CV & ext. & CV \\
+\midrule
+ConvNeXt-T (\Ha) & 0.974 & 0.987 & 0.890 & 0.978 \\
+ResNet-18 (\Ha) & 0.978 & 0.984 & 0.918 & 0.974 \\
+ResNet-50 (\Ha) & 0.961 & 0.980 & 0.893 & 0.971 \\
+GBM morphology & 0.962 & 0.965 & 0.924 & 0.955 \\
+GBM acquisition & 0.724 & 0.747 & 0.605 & 0.774 \\
+GBM metadata\,+\,size & 0.616 & 0.673 & 0.688 & 0.747 \\
+GBM metadata & 0.585 & 0.663 & 0.705 & 0.748 \\
+GBM size & 0.453 & 0.469 & 0.472 & 0.475 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}
+\centering
+\includegraphics[width=\textwidth]{figures/fig_transfer.pdf}
+\caption{Cross-survey transfer. For each model, the filled circle is the grouped-CV area within the test survey and the open square the area when trained on the other survey (95 per cent group-bootstrap interval); grey lines connect the two. Left: trained on \VPHAS, tested on IPHAS; right: the reverse. The overlap zone $25^\circ\le\ell\le45^\circ$ is excluded. Single training seed; four-seed repeats are given in Section~\ref{sec:transfer}.}
+\label{fig:transfer}
+\end{figure*}
+
+\subsection{Which mimics are hardest}
+\label{sec:mimicresults}
+
+Misclassification rates differ strongly between mimic types (Table~\ref{tab:mimics}, Fig.~\ref{fig:mimics}). At $p\ge0.5$ the \Ha ConvNeXt-T calls 21 per cent [14, 31] of HASH-rejected objects PNe, 17 per cent [12, 23] of symbiotic stars and 11 per cent [7, 17] of post-AGB stars, but only 6, 4 and 3 per cent of reflection nebulae, \HII regions and SNRs. The type-specific areas follow the same order, from 0.942 [0.908, 0.969] for HASH-rejected objects to 0.984--0.988 for SNRs and \HII regions.
+
+\begin{figure*}
+\centering
+\includegraphics[width=\textwidth]{figures/fig_mimic_types.pdf}
+\caption{Errors by mimic type for the \Ha ConvNeXt-T in grouped CV. Left: fraction of each type classified as PN at $P(\mathrm{PN})\ge0.5$ with Wilson 95 per cent intervals (numbers called PN and totals in parentheses). Right: ROC area of PNe against each type alone, with group-bootstrap intervals.}
+\label{fig:mimics}
+\end{figure*}
+
+The morphology shifts of Eq.~(\ref{eq:shift}) show what distinguishes the false positives within each type. Misclassified \HII regions and SNRs move towards PNe mainly in outer diffuse emission ($\xi=0.87$ and 0.88) and less in clumpiness, peak S/N and concentration ($\xi\approx0.4$--0.6). Misclassified symbiotic stars are extreme in axis ratio ($\xi=6.7$) and outer emission (4.5), misclassified post-AGB stars in outer emission (4.1) and peak S/N (1.5), misclassified reflection nebulae in concentration (12.4), and misclassified HASH-rejected objects in central peak (5.8), concentration (3.7) and ring index (3.1). Values well above unity indicate that the false positives lie beyond the PN median in that index rather than merely resembling PNe (Section~\ref{sec:erroranalysis}).
+
+\subsection{Dependence on brightness and size}
+\label{sec:snrsize}
+
+PN recall rises with \Ha S/N, from 0.86 [0.83, 0.88] in the faintest quartile of PNe ($\mathrm{S/N}<4.3$) to 0.98 [0.97, 0.99] in the brightest ($\mathrm{S/N}>30.9$), while the type-mixed area within each quartile stays between 0.964 and 0.986 (Fig.~\ref{fig:snr}, Table~\ref{tab:snr}). The mimics are concentrated at low S/N: 1276 of the 1774 mimic images (72 per cent) fall in the faintest PN quartile. The mimic false-positive rate is 4 per cent in that quartile and 13--15 per cent in the brighter ones. In the logistic model of missed PNe, the odds of a miss fall by a factor 0.35 [0.23, 0.49] per standard deviation of $\log(\mathrm{S/N})$, while catalogue diameter (odds ratio 1.23 [0.92, 1.73] per standard deviation of $\log D$) and survey (IPHAS against \VPHAS, 1.06 [0.59, 1.82]) have no significant adjusted effect. In unadjusted terms, recall is 0.95--0.96 for PNe of 5--20\,arcsec and 0.94 for 20--60\,arcsec, falling to 0.83 [0.78, 0.88] above 60\,arcsec (Table~\ref{tab:size}). Too few mimics have catalogue sizes (17 CV images) for a size-resolved false-positive analysis. Section~\ref{sec:matchres} removes the brightness difference between the classes directly.
+
+\begin{table*}
+\centering
+\caption{Performance by \Ha S/N quartile of the PNe (Eq.~\ref{eq:snr}) for the \Ha ConvNeXt-T, grouped CV, with 95 per cent intervals. Mimics are assigned to the same S/N ranges; for star-like mimics the S/N is nominal.}
+\label{tab:snr}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrccc}
+\toprule
+S/N range & $N_\mathrm{PN}$ & $N_\mathrm{mim}$ & PN recall & mimic FP & \auc \\
+\midrule
+$-1.4$--4.3 & 539 & 1276 & 0.86 [0.83, 0.88] & 0.04 [0.03, 0.06] & 0.964 \\
+4.3--11.8 & 538 & 265 & 0.95 [0.93, 0.97] & 0.13 [0.10, 0.18] & 0.971 \\
+11.8--30.9 & 538 & 134 & 0.97 [0.95, 0.98] & 0.13 [0.09, 0.20] & 0.978 \\
+30.9--250.8 & 539 & 99 & 0.98 [0.97, 0.99] & 0.15 [0.09, 0.24] & 0.986 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}
+\centering
+\caption{PN recall by catalogue major diameter for the \Ha ConvNeXt-T (grouped CV). No PN is smaller than 6\,arcsec by construction; only 17 mimics have catalogue sizes, so mimic rates are not tabulated.}
+\label{tab:size}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrc}
+\toprule
+Diameter (arcsec) & $N_\mathrm{PN}$ & PN recall \\
+\midrule
+5--10 & 545 & 0.95 [0.93, 0.97] \\
+10--20 & 729 & 0.96 [0.95, 0.97] \\
+20--60 & 659 & 0.94 [0.92, 0.96] \\
+$>$60 & 221 & 0.83 [0.78, 0.88] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_snr.pdf}
+\caption{PN recall, mimic false-positive rate (both at $P(\mathrm{PN})\ge0.5$) and ROC area within each \Ha S/N quartile of the PNe for the \Ha ConvNeXt-T (grouped CV). Error bars are 95 per cent intervals. Tick labels give the S/N range and the numbers of PN and mimic images; most mimics fall in the faintest quartile.}
+\label{fig:snr}
+\end{figure}
+
+\subsection{Brightness-matched evaluation}
+\label{sec:matchres}
+
+Matching on \Ha S/N (Section~\ref{sec:matchmethod}) keeps 961 PN and 961 mimic images in CV, and 350 of each on the test set. Matching lowers the area of the \Ha-only networks by 0.022--0.028 and that of the composite networks by 0.009--0.017, in CV and on the test set alike (Table~\ref{tab:matched}). The \Ha-only networks still reach 0.946--0.958 in matched CV and 0.947--0.948 on the matched test set, and the composite ConvNeXt-T 0.984. On the matched sets, S/N used as the score gives an area of 0.503--0.507 and the S/N difference between the classes is $|\mathrm{SMD}|\le0.02$, against 0.82 and 1.29 before matching in CV, so the matching removed the brightness difference. Matching on S/N and size together gives the same areas to within 0.004. Within single mimic types, matched again on S/N, the \Ha ConvNeXt-T reaches 0.840 [0.753, 0.919] against HASH-rejected objects (78 pairs), 0.914 [0.874, 0.947] against SNRs (221), 0.930 [0.895, 0.957] against \HII regions (227), 0.938 [0.896, 0.972] against post-AGB stars (126), 0.946 [0.916, 0.972] against symbiotic stars (178) and 0.968 [0.952, 0.981] against reflection nebulae (347). HASH-rejected objects remain the hardest, but SNRs and \HII regions, which are easy in Table~\ref{tab:mimics}, become comparable to the stellar mimics once their lower brightness can no longer be used.
+
+The locked test set shows the same within-quartile pattern as CV (Table~\ref{tab:snr}). For the \Ha ConvNeXt-T, the area within the PN S/N quartiles is 0.984, 0.970, 0.948 and 0.980 from faintest to brightest, and for the composite ConvNeXt-T 0.982, 0.988, 0.998 and 1.000; 64 per cent of the test mimic images fall in the faintest PN quartile, against 72 per cent in CV.
+
+\begin{table*}
+\centering
+\caption{ROC area without and with brightness matching. `All': every image; `matched': PN and mimic images paired one to one in \Ha S/N (961 pairs in CV, 350 on the test set), with 95 per cent group-bootstrap intervals. Same predictions as Table~\ref{tab:leaderboard}.}
+\label{tab:matched}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{llcccc}
+\toprule
+ & & \multicolumn{2}{c}{grouped CV} & \multicolumn{2}{c}{locked test} \\
+Model & Input & all & matched & all & matched \\
+\midrule
+ConvNeXt-T & \Ha & 0.980 & 0.958 [0.946, 0.969] & 0.975 & 0.947 [0.925, 0.967] \\
+ResNet-18 & \Ha & 0.977 & 0.950 [0.936, 0.961] & 0.974 & 0.948 [0.926, 0.968] \\
+ResNet-50 & \Ha & 0.974 & 0.946 [0.932, 0.958] & 0.974 & 0.948 [0.928, 0.966] \\
+ConvNeXt-T & comp. & 0.988 & 0.975 [0.965, 0.983] & 0.993 & 0.984 [0.974, 0.992] \\
+ResNet-18 & comp. & 0.987 & 0.971 [0.961, 0.980] & 0.990 & 0.979 [0.964, 0.990] \\
+ResNet-50 & comp. & 0.983 & 0.966 [0.955, 0.976] & 0.984 & 0.971 [0.955, 0.983] \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Training on brightness-matched sets}
+\label{sec:matchtrain}
+
+Retraining the six networks on the brightness-matched development set and scoring all 1417 test images (Table~\ref{tab:matchtrain}) lowers the test area by 0.005--0.017. The composite networks remain above the \Ha-only networks (0.970--0.980 against 0.957--0.969). The order within each input changes: ResNet-18 now scores highest among the \Ha-only networks, and ResNet-18 and ConvNeXt-T swap places among the composite networks. These shifts are comparable to the test-set uncertainty of about $\pm0.01$ and should not be read as a ranking. % TODO: add group-bootstrap intervals for the matched-training models (rerun the bootstrap on their test predictions).
+
+\begin{table}
+\centering
+\caption{Locked-test ROC area of models trained on all development images (original; Table~\ref{tab:leaderboard}) and on the brightness-matched development set, both evaluated on all 1417 test images. This is the second use of the test set (Section~\ref{sec:splits}).}
+\label{tab:matchtrain}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llccc}
+\toprule
+Model & Input & original & matched training & change \\
+\midrule
+ConvNeXt-T & \Ha & 0.975 & 0.964 & $-0.011$ \\
+ResNet-18 & \Ha & 0.974 & 0.969 & $-0.005$ \\
+ResNet-50 & \Ha & 0.974 & 0.957 & $-0.017$ \\
+ConvNeXt-T & comp. & 0.993 & 0.978 & $-0.015$ \\
+ResNet-18 & comp. & 0.990 & 0.980 & $-0.010$ \\
+ResNet-50 & comp. & 0.984 & 0.970 & $-0.014$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Compact planetary nebulae}
+\label{sec:compactres}
+
+On the compact set (Section~\ref{sec:compact}; 474 PN and 301 mimic frames), the CV models reach areas of 0.979--0.987 before matching (Table~\ref{tab:compact}). This number is dominated by brightness: S/N alone gives 0.920 on this set, and the compact PNe are much brighter than the compact mimics (SMD 2.22). After S/N matching (96 pairs), the \Ha-only networks reach 0.897--0.927 and the composite networks 0.933--0.983; matching on S/N and size together (90 pairs) gives 0.881--0.909 and 0.919--0.979. On the matched sets S/N alone gives 0.501--0.505 and $|\mathrm{SMD}|\le0.02$. The intervals are wide, typically $\pm0.05$--0.07, and the composite networks lose less than the \Ha-only networks, as on the main benchmark. Type-resolved matched areas rest on 29 (\HII regions) and 66 (reflection nebulae) pairs and are not interpreted further.
+
+\begin{table*}
+\centering
+\caption{Compact PNe and mimics (2--6\,arcsec; 775 frames), scored by the grouped-CV models without retraining (Section~\ref{sec:compactmethod}). ROC area with 95 per cent object-bootstrap intervals for all frames, after one-to-one matching in \Ha S/N (96 pairs) and after matching in S/N and size (90 pairs). S/N used as the score gives 0.920 on all frames and 0.501--0.505 on the matched sets.}
+\label{tab:compact}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccc}
+\toprule
+Model & Input & all frames & S/N matched & S/N and size matched \\
+\midrule
+ConvNeXt-T & \Ha & 0.979 [0.966, 0.989] & 0.909 [0.846, 0.958] & 0.881 [0.813, 0.942] \\
+ResNet-18 & \Ha & 0.982 [0.970, 0.991] & 0.897 [0.834, 0.945] & 0.891 [0.826, 0.950] \\
+ResNet-50 & \Ha & 0.982 [0.971, 0.991] & 0.927 [0.874, 0.965] & 0.909 [0.852, 0.958] \\
+ConvNeXt-T & comp. & 0.982 [0.971, 0.991] & 0.970 [0.937, 0.991] & 0.949 [0.909, 0.981] \\
+ResNet-18 & comp. & 0.987 [0.972, 0.997] & 0.933 [0.865, 0.987] & 0.919 [0.840, 0.980] \\
+ResNet-50 & comp. & 0.986 [0.975, 0.995] & 0.983 [0.957, 0.999] & 0.979 [0.950, 0.998] \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Equal-size survey transfer}
+\label{sec:eqsurvey}
+
+With equal numbers of training images from each survey (Section~\ref{sec:eqmethod}; Table~\ref{tab:eqsurvey}), the \Ha ConvNeXt-T trained on IPHAS reaches $0.918\pm0.010$ on \VPHAS, and the one trained on \VPHAS reaches $0.963\pm0.018$ on IPHAS (mean and standard deviation over five partitions). The direction asymmetry, the cross-survey area of the \VPHAS-trained model minus that of the IPHAS-trained model, is $+0.045$ for ConvNeXt-T (positive in five of five partitions), $+0.043$ for ResNet-18 (four of five) and $+0.051$ for ResNet-50 (five of five). At unequal size the same differences were 0.084, 0.060 and 0.068 (Table~\ref{tab:transfer}), so equalising the training size removes 0.017--0.039 of the asymmetry, about half for ConvNeXt-T, but not all of it. The remaining asymmetry comes from the IPHAS-trained models: they lose 0.057--0.075 in area from their own survey to \VPHAS, whereas the \VPHAS-trained models do as well on IPHAS as on held-out \VPHAS images (gap $-0.013$ to 0.000).
+
+\begin{table}
+\centering
+\caption{Survey transfer at equal training size for the \Ha-only networks: mean $\pm$ standard deviation over five partitions that share images. Within: held-out part of the training survey; cross: all development images of the other survey; gap = within $-$ cross. One training seed per partition.}
+\label{tab:eqsurvey}
+\footnotesize
+\setlength{\tabcolsep}{1.5pt}
+\begin{tabular}{llccc}
+\toprule
+Model & Trained & within & cross & gap \\
+\midrule
+ConvNeXt-T & IPHAS & $0.975\pm.017$ & $0.918\pm.010$ & $0.057\pm.020$ \\
+ & \VPHAS & $0.951\pm.014$ & $0.963\pm.018$ & $-0.013\pm.014$ \\
+ResNet-18 & IPHAS & $0.942\pm.036$ & $0.883\pm.033$ & $0.060\pm.019$ \\
+ & \VPHAS & $0.926\pm.021$ & $0.926\pm.025$ & $0.000\pm.016$ \\
+ResNet-50 & IPHAS & $0.931\pm.039$ & $0.856\pm.031$ & $0.075\pm.027$ \\
+ & \VPHAS & $0.905\pm.022$ & $0.907\pm.016$ & $-0.001\pm.022$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Where the networks look}
+\label{sec:camresults}
+
+For PNe classified correctly by the \Ha ConvNeXt-T, Grad-CAM attention is enriched in the central disc ($\eta=6.5$), the shell ($4.5$) and the emission boundary ($3.2$), and depleted on field stars ($0.5$), diffuse emission ($0.6$), background ($0.6$) and artefacts ($0.2$) (Fig.~\ref{fig:cam}). Mimics called PN show nearly the same pattern ($5.0$, $3.7$, $3.1$), whereas missed PNe and correctly rejected mimics show enrichments close to unity in all regions (ConvNeXt-T and ResNet-18) or a weaker version of the PN pattern (ResNet-50). ResNet-50 concentrates most strongly on the object (central $8.4$, shell $5.2$ for correct PNe), and the shell is the dominant region for 50 per cent of its PN images, against 36 per cent for ConvNeXt-T and 16 per cent for ResNet-18; in the remaining PN images, and in more than 90 per cent of mimic images, the background holds the largest attention share, as expected for a region that covers most of the crop.
+
+\begin{figure*}
+\centering
+\includegraphics[width=\textwidth]{figures/fig_gradcam.pdf}
+\caption{Grad-CAM enrichment $\eta$ (attention share divided by area share, Eq.~\ref{eq:enrich}) by image region for the three \Ha networks, over all 3928 CV held-out images, split by class and outcome. The dotted line ($\eta=1$) is attention proportional to area. The deletion test does not confirm that these maps identify the pixels used for PN predictions (Section~\ref{sec:camresults}), so the figure is descriptive.}
+\label{fig:cam}
+\end{figure*}
+
+The deletion test does not support a causal reading of these maps for PNe. For correct PNe, removing the top 20 per cent of Grad-CAM pixels lowered $P(\mathrm{PN})$ by 0.226 on average for ConvNeXt-T, compared with 0.250 for a random 20 per cent; for ResNet-50 the values are 0.240 and 0.456, and for ResNet-18 0.592 and 0.733. For correctly rejected mimics the test behaves as intended (ConvNeXt-T: 0.258 against 0.059).
+
+\subsection{Robustness to injected defects}
+\label{sec:defects}
+
+Synthetic defects pasted outside the object change the \Ha and composite network areas by at most 0.003, with mean absolute changes in $p$ of 0.006--0.069 (Table~\ref{tab:defects}). Object-only networks are more sensitive to seams (\auc lower by 0.010--0.015), and background-only networks change their outputs most ($|\Delta p|$ up to 0.25 for a seam with ResNet-50), as expected for models whose only evidence is the surroundings.
+
+\begin{table*}
+\centering
+\caption{Robustness to synthetic survey defects pasted outside the object (grouped CV, 3928 images): \auc and, in parentheses, mean $|\Delta p|$.}
+\label{tab:defects}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Model & clean & no-data strip & clipped block & seam \\
+\midrule
+ConvNeXt-T (\Ha) & 0.980 & 0.978 (0.032) & 0.980 (0.012) & 0.979 (0.027) \\
+ResNet-18 (\Ha) & 0.977 & 0.974 (0.069) & 0.976 (0.029) & 0.976 (0.060) \\
+ResNet-50 (\Ha) & 0.974 & 0.972 (0.035) & 0.974 (0.014) & 0.973 (0.030) \\
+ConvNeXt-T (comp.) & 0.988 & 0.987 (0.027) & 0.988 (0.006) & 0.987 (0.015) \\
+ConvNeXt-T, obj. only & 0.980 & 0.971 (0.061) & 0.980 (0.012) & 0.970 (0.070) \\
+ResNet-50, bg. only & 0.778 & 0.751 (0.196) & 0.771 (0.051) & 0.734 (0.251) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{What the benchmark measures}
+
+The central result is that, on held-out sky, the \Ha appearance of an object within a window of $2.5$ times its catalogued size separates HASH true PNe from a mixture of six mimic classes with $\auc\approx0.975$, and that adding $r$ and $i$ raises this to $\approx0.99$. Three observations support the interpretation that this performance rests on the object rather than on leakage or acquisition: the networks are barely affected by masking everything except the object, they lose little when the split ignores grouping (so they were not exploiting duplicates), and their CV and locked-test values agree within 0.01, while the position- and acquisition-based baselines shift by 0.08--0.09 between the two. The last point is a useful diagnostic in its own right: a model whose performance depends on the particular sky blocks in the test set is relying on spatial associations that do not generalise.
+
+The detector and the composite classifiers perform equally well on the same bands. The detector must also localise the object in a full frame and is not given the box, so this comparison indicates that, for objects it detects, the classification component of a modern detector is as discriminating as a dedicated classifier. It also means that the published detection performance of \citet{Sun2024} and \citet{Serandour2026} is not obviously limited by architecture; the binding constraint in practice is more likely the composition of what is detected, i.e. the mimics.
+
+\subsection{Why the broad bands help}
+
+The $r$ band contains the \Ha and \NII lines, and $i$ is largely line-free, so the composite carries a crude colour that distinguishes line emission from continuum. A plausible interpretation of the $\dauc=0.018$ gain is that continuum-dominated objects, notably reflection nebulae and the stellar components of symbiotic and post-AGB systems, are easier to reject when their $i$-band brightness is visible. This is the imaging analogue of the \Ha$-r$ versus $r-i$ colour selection used to find emission-line objects in IPHAS \citep{Viironen2009}. We have not tested this mechanism directly (e.g. with an \Ha\,+\,$i$ model or mimic-type-resolved composite results), so it remains a hypothesis.
+
+\subsection{Morphology that distinguishes PNe from \HII regions}
+
+The single-index results reproduce, in quantitative form, criteria long used by eye \citep{FrewParker2010}: PNe in this sample are compact relative to their catalogue diameter, fill their nominal disc, are point-symmetric and smooth, and have defined edges, whereas \HII-region positions show low filling, high asymmetry and clumpy emission. Two caveats apply. First, the mimic windows have PN-like sampled sizes, so for an extended \HII region the `nominal disc' is a PN-sized patch of a larger structure; a low filling factor and a weak edge are then partly a statement that the object does not end at the box, which is itself a property that distinguishes PNe from extended mimics. Second, the ring index is \emph{lower} in PNe. At the IPHAS and \VPHAS resolution of $\sim$1\,arcsec, most PNe in the 6--60\,arcsec range appear centrally filled, while the low-surface-brightness \HII-region patches have noisy cores, so the index is dominated by the denominator; it should not be read as evidence against limb brightening.
+
+That eleven hand-crafted indices recover most of the network performance (0.956 against 0.980 in CV, and 0.978 against 0.988 for \HII regions alone) is useful in practice: the indices transfer between surveys with smaller losses than the networks (Section~\ref{sec:transfer}) and are directly interpretable. The remaining gap of $\approx0.02$--0.03 shows that the networks use information the indices do not capture, plausibly finer structure of shells and lobes or the relation of the object to its environment. The weak within-class correlations between indices and network score indicate that the networks do not simply re-derive these indices.
+
+\subsection{Shortcuts: context, survey and brightness}
+
+The background-only area of 0.78 shows that the surroundings of an object are informative. Several mechanisms could contribute, and our controls do not separate them: \HII regions and SNRs sit in star-forming environments with extended emission and dust lanes; post-AGB, symbiotic and many PNe are more isolated; and the two classes may differ in Galactic latitude and extinction. Part of this signal is legitimate astrophysical context, and part could be survey-specific. Because the object-only networks lose nothing, the final classifiers do not depend on context, but any future model trained on wider fields should be checked with the same control.
+
+Survey identity is linearly decodable from the \Ha embeddings ($\auc\approx0.86$), which is unsurprising given the different pixel scales and depths, and matters only if it degrades transfer. Transfer is asymmetric: \VPHAS-trained models work almost as well on IPHAS as IPHAS-trained ones, but IPHAS-trained models lose 0.06--0.09 in area on \VPHAS. Part of this is sample size: the IPHAS training pool is about three times smaller (844 against 2667 development images outside the overlap zone), and with equal training sizes (Section~\ref{sec:eqsurvey}) the asymmetry falls from 0.084 to 0.045 for ConvNeXt-T. The rest is not explained by size. At equal size, \VPHAS-trained models transfer to IPHAS without loss, while IPHAS-trained models still lose 0.06--0.08 on \VPHAS, whose frames differ in depth and image quality; a model trained on the shallower IPHAS images may not cover the range of appearances in \VPHAS. The morphology baseline transfers better in the same direction, suggesting that part of what the networks learn from IPHAS is survey-specific texture rather than shape.
+
+Brightness is the most important potential confound. HASH true PNe are, by selection, objects bright enough to have been catalogued and confirmed, and most mimic positions show weak \Ha contrast: 72 per cent of the mimic images fall below the faintest PN quartile boundary, and the median peak S/N of PNe is 3.5 times that of \HII regions. A classifier could achieve a substantial area by brightness alone; the peak-S/N index by itself gives 0.79 against \HII regions. The stratified analysis argues that brightness is not the main driver: within each PN brightness quartile the area remains 0.964--0.986, and in the brightest quartiles, where mimics are as bright as PNe, 13--15 per cent of mimics are called PN while 97--98 per cent of PNe are recovered. Brightness matching tests this directly (Section~\ref{sec:matchres}). Pairing PNe and mimics of equal S/N lowers the \Ha-only area by 0.022--0.028 and the composite area by 0.009--0.017, and retraining on matched sets costs a further 0.005--0.017 on the test set. Brightness therefore contributes a few hundredths of the area, but the networks separate PNe from mimics of the same S/N with $\auc\approx0.95$ (\Ha) and $\approx0.97$--0.98 (composite). The compact set is the stronger case: there S/N alone reaches 0.92, and matching lowers the \Ha-only area to 0.88--0.93 (Section~\ref{sec:compactres}). Matching removes S/N as a cue but not properties that correlate with it, so some confounding through such properties cannot be excluded.
+
+\subsection{The hardest mimics}
+
+The ranking of mimic difficulty is astrophysically sensible. Symbiotic and post-AGB systems are often surrounded by genuine ionised or reflection nebulae, sometimes bipolar, and several symbiotic nebulae were catalogued as PNe before spectroscopy revealed the cool giant \citep{FrewParker2010}. HASH-rejected objects are, by construction, objects that expert inspection once accepted as PNe, so their high false-positive rate (21 per cent) is expected; it is also the class in which some `false positives' could be label errors or objects with ambiguous status, a possibility that only spectroscopy can test. The morphological shifts indicate different failure modes: misclassified \HII regions and SNRs are those embedded in less diffuse surroundings or with more compact, peaked emission, whereas misclassified stellar mimics are distinguished by extreme axis ratios and outer emission. Given that \HII regions dominate candidate lists in the Galactic plane \citep{Sun2024,Serandour2026}, the low \HII-region false-positive rate here (4 per cent) is encouraging, but it applies to SIMBAD catalogue positions within PN-sized windows and not to the compact \HII regions most likely to be confused with young PNe.
+
+These rates can be compared, with care, to the spectroscopic outcome of \citet{Li2024}, where 9 of 31 high-quality detector candidates (29 per cent) were not PNe. The comparison is not like for like: their candidates were preselected by visual inspection, and the population of non-PNe in a blind survey search differs from our catalogue-defined mimic mix. The two results are nonetheless consistent with the view that imaging alone can reduce, but not eliminate, contamination.
+
+\subsection{What the attribution maps can and cannot show}
+
+The enrichment pattern is consistent with the morphology analysis: correctly classified PNe and mimics mistaken for PNe draw attention to the centre, shell and boundary of the emission, which suggests that false positives are objects whose central structure resembles a PN. However, the deletion test fails for PNe: removing the most-attended pixels lowers the PN probability no more than removing random pixels. A likely technical reason is that replacing 20 per cent of randomly scattered pixels with noise alters the texture of the whole crop and is itself out of distribution, but whatever the cause, the test means that Grad-CAM cannot be taken as evidence of which pixels the networks rely on \citep{Adebayo2018}. We therefore treat the attribution results as descriptive and do not base conclusions on them.
+
+\subsection{Implications for candidate selection}
+
+For a spectroscopic programme, the results suggest the following order of reliability. Bright, round, well-bounded \Ha nebulae with little surrounding emission are recovered with high confidence; PNe in the faintest S/N quartile are missed about seven times as often as those in the brightest (14 against 2 per cent), so a fixed threshold biases a candidate list against low-surface-brightness, often evolved, PNe \citep[cf. the surface brightness--radius relation;][]{Frew2016}; and candidates near symbiotic or post-AGB stars, or with characteristics of previously rejected objects, need spectroscopy regardless of score. Classifier scores could be used to rank candidates within a follow-up budget, while morphology indices give an interpretable second opinion that transfers better between surveys. Compact candidates of 2--6\,arcsec are ranked less reliably: once brightness is matched, the \Ha-only networks reach 0.88--0.93 on them, against about 0.95 for the larger PNe of the main benchmark, so a composite-band model is preferable in that regime.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Limitations and systematic uncertainties}
+\label{sec:limits}
+
+\paragraph*{Composition of the mimic class.} The mimic set is defined by SIMBAD object types and HASH rejection, not by what a survey search returns. Its proportions (Table~\ref{tab:mimics}) are a design choice, so the overall \auc is a weighted average that would change with a different mix; the type-resolved results are more transferable than the pooled number. Emission-line stars without nebulae, Str\"omgren zones, Wolf--Rayet shells, galaxies seen through the plane and diffuse ISM filaments are not represented, although they appear among detector candidates \citep{Li2024}.
+
+\paragraph*{Sampled mimic sizes.} For most mimics the box size is drawn from the PN size distribution. This removes size as a shortcut (size-only $\auc=0.47$) but means that the crops do not frame the mimics as an observer would, and that morphology indices and S/N for mimics are measured on nominal apertures. The benchmark therefore tests whether a PN-sized window at a catalogue position contains a PN, which resembles the vetting of detector boxes but not the classification of fully framed objects. Only 17 CV mimic images have catalogue sizes, so size-dependent mimic behaviour is unconstrained.
+
+\paragraph*{Compact objects.} PNe smaller than 6\,arcsec were excluded from the main benchmark and from all training. The compact-object evaluation (Section~\ref{sec:compactres}) applies models trained on larger objects to 775 frames, and after matching rests on 96 or 90 pairs per class, with intervals of about $\pm0.05$--0.07. It shows how existing models behave on compact PNe, not how well a model trained on them would do. PNe below 2\,arcsec and unresolved objects are not covered, and the comparison with emission-line stars, one of the hardest cases in practice \citep{Akras2019}, could not be made. The results should not be extrapolated to unresolved or barely resolved objects.
+
+\paragraph*{Label noise and selection.} HASH true PNe are spectroscopically confirmed, but SIMBAD types are heterogeneous in reliability, and some mimic positions may be misclassified PNe or empty sky. Label errors in the mimic class would lower the measured performance and could inflate the apparent difficulty of particular types. The PNe are biased towards objects bright and large enough to have been confirmed, which favours the brightness separation discussed above and means that recall for undiscovered, fainter PNe is likely lower than measured here.
+
+\paragraph*{Image products.} The HiPS images are 8-bit, display-stretched JPEG renderings rather than calibrated data, with field-to-field differences in stretch and background. S/N and morphology indices are therefore relative within a frame, and absolute surface brightness or flux cannot be used. The defect screen removed 355 frames that could not be repaired; if defects correlate with crowded or bright regions, this could slightly change the class mix in those areas.
+
+\paragraph*{Statistical scope.} Uncertainties are bootstrap intervals over objects within one partition of the sky and, except for the transfer seeds, one training seed. The equal-size transfer test uses five partitions that share images, with one seed each. They do not include variation between alternative sky partitions or training runs, which the transfer experiment shows can be $\pm0.03$ in the weaker direction. Many comparisons are reported; small differences with intervals just excluding zero (e.g. ResNet-18 against ConvNeXt-T in CV) should not be over-interpreted. The locked test set, with 1417 images, constrains areas to about $\pm0.01$. It has been scored twice, once by the original models and once by the brightness-matched retrained models (Section~\ref{sec:splits}); any further use would weaken it as a held-out set.
+
+\paragraph*{Brightness matching.} Matching discards unpaired images, mostly the brightest PNe and the faintest mimics, so matched sets are smaller and describe a narrower population than the full benchmark. It removes S/N as a cue, not every property correlated with S/N. Matched training was evaluated on the test set only, not within the CV folds.
+
+\paragraph*{Detector configuration.} The detector was trained without sky frames and selected its epoch on the validation fold, so neither its false-alarm rate on empty sky nor an unbiased CV estimate is available from this run. Its comparison with the classifiers concerns labelled objects only; a search setting with sky backgrounds would add false positives not measured here.
+
+\paragraph*{No spectroscopic validation.} All conclusions concern agreement with catalogue labels. Whether misclassified objects, especially among HASH-rejected objects, include true PNe cannot be determined from these data.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Conclusions}
+\label{sec:conclusions}
+
+We have built and analysed a leakage-controlled benchmark for separating Galactic PNe from their mimics in IPHAS and \VPHAS imaging. Our main conclusions are:
+
+(i) In grouped cross-validation and on a locked test set, \Ha morphology alone separates HASH true PNe from six mimic classes with $\auc=0.974$--$0.975$ (test), and the \Ha, $r$, $i$ composite with up to $0.993$; CV and test agree within 0.01 for all networks.
+
+(ii) The broad bands add significant information ($\dauc=0.018$ [0.009, 0.029]); a Faster R-CNN detector on the same bands performs as well as dedicated classifiers on labelled objects.
+
+(iii) Eleven interpretable \Ha morphology indices reach $\auc=0.956$ (CV) and 0.940 (test); filling factor, point symmetry, smoothness and edge sharpness are the strongest discriminants against \HII regions, and the indices transfer between surveys with smaller losses than the networks.
+
+(iv) Symbiotic stars, post-AGB stars and HASH-rejected objects are misclassified roughly 3--7 times more often than \HII regions and SNRs, and faint PNe are missed more often, with odds of a miss falling by a factor 0.35 per standard deviation in log S/N.
+
+(v) Grouping matters most for position-based features, context alone carries class information ($\auc=0.78$), and transfer from IPHAS to \VPHAS costs 0.06--0.09 in area; about half of the direction asymmetry disappears at equal training size, but IPHAS-trained models still lose 0.06--0.08 on \VPHAS. Benchmarks for this task should report grouped, cross-survey and context-masked results alongside headline accuracy.
+
+(vi) Brightness contributes but does not explain the separation: matching PNe and mimics in \Ha S/N lowers the area by 0.02--0.03 (\Ha) and 0.01--0.02 (composite), and training on matched sets by 0.005--0.017. Compact PNe of 2--6\,arcsec remain separable after matching (0.88--0.93 \Ha-only, 0.92--0.98 composite) with models trained on larger objects, although with wide uncertainties.
+
+Imaging classifiers can thus usefully rank PN candidates for spectroscopy, but their reliability depends on mimic type and brightness, and the hardest cases remain those where spectroscopy is indispensable.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Future work}
+\label{sec:future}
+
+The most informative next step is spectroscopic: observing a sample of high-scoring mimics, especially HASH-rejected and symbiotic-star positions, and low-scoring true PNe would show whether disagreements reflect model errors or label errors, and would calibrate classifier scores against the line-ratio diagnostics that define the classes \citep{Sabbadin1977,FrewParker2010}. Cross-matching with existing spectroscopic surveys could provide part of this sample without new observations.
+
+Two analyses would address the main remaining systematic uncertainties. Re-framing the mimics with measured sizes, from \HII-region and SNR catalogues or from segmentation of the \Ha images, would remove the nominal-aperture limitation. Training on compact PNe ($D<6$\,arcsec), rather than only evaluating on them, and adding emission-line stars would test whether the compact-object losses shrink with training data and would probe the regime where imaging is expected to fail.
+
+On the modelling side, repeating all experiments over several sky partitions and seeds would give full uncertainty budgets, including for the equal-size transfer test and the matched training; and an \Ha\,+\,$i$ model with mimic-resolved composite results would test the continuum interpretation of the broad-band gain. Because the locked test set has now been used twice, a fresh held-out set of images never used in training or evaluation would be needed for any further model comparison.
+
+% ---------------------------------------------------------------------------------------------------------
+\section*{Acknowledgements}
+
+% TODO: funding, computing allocation and personal acknowledgements.
+This work used the HASH PN database, the SIMBAD database and the HiPS and hips2fits services operated at CDS, Strasbourg, France. It is based on data from IPHAS, carried out at the Isaac Newton Telescope operated on the island of La Palma by the Isaac Newton Group of Telescopes, and on data products from observations made with ESO Telescopes at the La Silla Paranal Observatory (\VPHAS). Computations were performed on the Longleaf cluster. % TODO: confirm the required wording for each data acknowledgement and the computing facility.
+
+\section*{Data Availability}
+
+The benchmark code (data set construction, defect screening, splits and audit, model training, baselines, analysis and figure scripts, and the brightness-matching, compact-object and equal-size survey scripts), the split definitions and the per-image predictions will be made available at [repository URL to be added] on publication. The images can be regenerated from the public HiPS surveys with the provided scripts.
+
+% ---------------------------------------------------------------------------------------------------------
+
+
+\bibliographystyle{mnras}
+\bibliography{refs}
+
+% ---------------------------------------------------------------------------------------------------------
+\bsp
+\label{lastpage}
+\end{document}

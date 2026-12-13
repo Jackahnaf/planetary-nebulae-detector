@@ -1,0 +1,65 @@
+# PN vs mimic CLASSIFICATION benchmark on the H-alpha cutouts (ResNet / ConvNeXt).
+# Reuses the detector's data folders and splits (paths.*), so numbers are comparable with frcnn_halpha_v1.
+# Override anything on the command line:  --set model.arch=convnext_tiny train.epochs=2
+experiment: bench_v1           # runs go to <runs_dir>/<experiment>/<variant>/<split>/fold<k>/
+seed: 42
+
+paths:
+  folders: [pn_dataset_ha, mimic_dataset_ha]          # background frames are not used (PN vs mimic task)
+  splits: splits_ha.json                               # the detector's splits (locked test + 4 grouped CV folds)
+  bench_splits: splits_bench.json                      # written by make_bench_splits.py (adds survey hold-out etc.)
+  runs_dir: runs_bench
+  detectability: detectability_ha.csv                  # snr per frame (detectability_halpha.py), for "faint" analysis
+  qc_reports: [qc_report_pn_dataset_ha.csv, qc_report_mimic_dataset_ha.csv]   # from qc_halpha_images.py (dry run)
+  mimic_catalog: mimic_catalog_ha.csv                  # for diam_source (catalogue vs sampled mimic sizes)
+  fetch_logs: true                                     # read <folder>/fetch_log_shard*.csv for the survey of each frame
+  detector_experiment: runs/frcnn_halpha_v1            # existing Faster R-CNN, for the same-split comparison
+
+data:
+  check_images: true
+  channel: halpha        # halpha = red channel only (the H-alpha band), replicated to 3 channels
+                         # rgb    = full (H-alpha, r, i) composite      lum = luminance of the composite
+  crop: box              # box   = square crop centred on the labelled object, crop_context x the box side
+                         # frame = the whole 512 px frame
+  crop_context: 2.5
+  crop_min_px: 64        # never crop smaller than this (compact objects keep some sky around them)
+  input_size: 224
+  stretch: none          # none | percentile | asinh   (per crop)
+  mask: none             # none | object | background  (shortcut controls, applied in train AND eval)
+  mask_pad: 0.15         # object mask = labelled box grown by this fraction of its side
+
+model:
+  arch: resnet50         # resnet18 | resnet50 | convnext_tiny | convnext_small
+  pretrained: imagenet   # imagenet | none
+  drop_rate: 0.2
+
+train:
+  task: binary           # binary = PN vs mimic;  subtype = PN + one class per mimic type (for the confusion analysis)
+  train_filter: all      # all | clean  (clean = QC verdict ok only; the defect ablation)
+  epochs: 30
+  batch_size: 64
+  num_workers: 8
+  lr: 0.0003
+  backbone_lr_mult: 0.1
+  weight_decay: 0.05
+  warmup_epochs: 1
+  label_smoothing: 0.05
+  amp: true
+  patience: 6
+  balance: true          # sample PN and mimic equally (and mimic subtypes equally within mimics)
+
+augment:
+  hflip: true
+  vflip: true
+  rot90: true
+  small_rotation_deg: 0  # >0 adds a free rotation (reflect-padded); off by default
+  brightness: 0.1
+  contrast: 0.1
+  gamma: [0.9, 1.1]
+  scale_jitter: 0.1      # crop side jitter (box mode only)
+  shift_jitter: 0.05     # crop centre jitter as a fraction of the crop side
+
+eval:
+  bootstrap: 1000        # bootstrap resamples, by object group
+  inject_defects: true   # also score each validation image with synthetic survey defects pasted in
+  tta: true              # average over the 8 flips/rotations at evaluation

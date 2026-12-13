@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+"""
+Build an object-detection dataset of TRUE planetary nebulae (PNe) from the
+HASH PN database (https://hashpn.space).
+
+What it does
+------------
+1. Reads a CSV you exported from HASH (true PNe only: PNstat = 'T').
+2. For each PN, requests a fixed-size (default 512x512 px) cutout from public
+   cutout services (Legacy Surveys, then STScI DSS; CDS hips2fits optional), with the PN placed at a RANDOM position in the frame
+   (not always centred) and at a random apparent size.
+3. Computes the exact pixel location of the PN with a gnomonic (TAN)
+   projection, so the square matches the nebula's catalogued diameter.
+4. Saves, for each cutout:
+     images/   clean image            <- train on THESE
+     labels/   YOLO-format label      (class cx cy w h, normalised)
+     preview/  image with the square drawn on it (for eyeballing only)
+   plus annotations.csv with the same boxes in pixel coordinates.
+
+Why clean + preview? A box burned into the training image lets the model learn
+to find the drawn box instead of the nebula. Keep the drawn version for
+sanity-checking only.
+
+Usage
+-----
+    pip install requests pillow numpy
+    python build_pn_dataset.py --catalog hash_true_pne.csv --out pn_dataset \
+        --size 512 --per-pn 2 --source legacy,dss
+
+Getting the catalog from HASH
+-----------------------------
+In the HASH web interface, use the SQL/table query to select the true PNe
+(PNstat = 'T') and export as CSV. The script needs, at minimum, columns for
+RA (deg), Dec (deg) and major diameter (arcsec). Common HASH names are
+auto-detected (DRAJ2000, DDECJ2000, MajDiam, Name / PNG). Override with
+--ra-col / --dec-col / --diam-col / --name-col if yours differ.
+"""
+
+import argparse
+import csv
+import io
+import math
+import random
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import requests
+from PIL import Image, ImageDraw
+
+# CDS runs two independent endpoints; we fall back to the second if the first is down
+HIPS2FITS_ENDPOINTS = [
+    "https://alasky.cds.unistra.fr/hips-image-services/hips2fits",
+    "https://alaskybis.cds.unistra.fr/hips-image-services/hips2fits",
+]
+LEGACY_URL = "https://www.legacysurvey.org/viewer/jpeg-cutout"
+DSS_URL = "https://archive.stsci.edu/cgi-bin/dss_search"
+
+RA_CANDIDATES = ["DRAJ2000", "draj2000", "RAJ2000", "RA", "ra"]
+DEC_CANDIDATES = ["DDECJ2000", "ddecj2000", "DECJ2000", "DEC", "Dec", "dec"]
+DIAM_CANDIDATES = ["MajDiam", "majdiam", "MajDiam_arcsec", "Diam", "diam", "Size"]
+NAME_CANDIDATES = ["Name", "name", "PNG", "png", "idPNMain"]
+STATUS_CANDIDATES = ["PNstat", "pnstat", "status", "Status"]
+
+
+# --------------------------------------------------------------------------
+# Geometry: gnomonic (TAN) projection, north up, east left (sky-view standard)
+# --------------------------------------------------------------------------
+def sky_to_pixel(ra, dec, ra0, dec0, scale_arcsec, size):
+    """Project (ra, dec) [deg] onto an image of `size` px centred on (ra0, dec0)."""
+    ra, dec, ra0, dec0 = map(math.radians, (ra, dec, ra0, dec0))
+    dra = ra - ra0
+    cos_c = math.sin(dec0) * math.sin(dec) + math.cos(dec0) * math.cos(dec) * math.cos(dra)
+    xi = math.cos(dec) * math.sin(dra) / cos_c                      # east (rad)
+    eta = (math.cos(dec0) * math.sin(dec)
+           - math.sin(dec0) * math.cos(dec) * math.cos(dra)) / cos_c  # north (rad)
+    scale = math.radians(scale_arcsec / 3600.0)                     # rad / px
+    x = size / 2.0 - xi / scale
+    y = size / 2.0 - eta / scale
+    return x, y
+
+
+def tangent_to_sky(xi, eta, ra0, dec0):
+    """Inverse gnomonic: tangent-plane offsets (rad) -> (ra, dec) in deg."""
+    ra0, dec0 = math.radians(ra0), math.radians(dec0)
+    rho = math.hypot(xi, eta)
+    if rho == 0:
+        return math.degrees(ra0), math.degrees(dec0)
+    c = math.atan(rho)
+    dec = math.asin(math.cos(c) * math.sin(dec0) + eta * math.sin(c) * math.cos(dec0) / rho)
+    ra = ra0 + math.atan2(xi * math.sin(c),
+                          rho * math.cos(dec0) * math.cos(c) - eta * math.sin(dec0) * math.sin(c))
+    return math.degrees(ra) % 360.0, math.degrees(dec)
+
+
+def plan_cutout(ra, dec, diam_arcsec, size, rng, pad=1.15,
+                frac_range=(0.12, 0.50), edge_margin=8, min_fov_arcsec=60.0,
+                max_fov_arcsec=float("inf")):
+    """
+    Decide where to point the cutout so the PN lands at a random spot.
+
+    Returns dict with image-centre (ra_c, dec_c), fov, and the square in pixels,
+    or None if the square cannot fit inside the frame for this source's limits.
+    """
+    side_arcsec = diam_arcsec * pad
+    # Apparent size: square covers a random fraction of the frame
+    frac = rng.uniform(*frac_range)
+    fov_arcsec = min(max(side_arcsec / frac, min_fov_arcsec), max_fov_arcsec)
+    scale = fov_arcsec / size                       # arcsec / px
+    side_px = side_arcsec / scale
+    half = side_px / 2.0
+    if side_px > size - 2 * edge_margin:            # nebula too big for this source's max field
+        return None
+
+    # Random PN position such that the whole square stays inside the frame
+    lo, hi = half + edge_margin, size - half - edge_margin
+    if hi <= lo:                                    # PN almost fills frame -> centre it
+        px = py = size / 2.0
+    else:
+        px, py = rng.uniform(lo, hi), rng.uniform(lo, hi)
+
+    # Tangent plane at the PN: image centre offset so PN lands on (px, py)
+    scale_rad = math.radians(scale / 3600.0)
+    xi_c = (px - size / 2.0) * scale_rad
+    eta_c = (py - size / 2.0) * scale_rad
+    ra_c, dec_c = tangent_to_sky(xi_c, eta_c, ra, dec)
+
+    # Re-project the PN from the actual centre to get the exact pixel position
+    px, py = sky_to_pixel(ra, dec, ra_c, dec_c, scale, size)
+    box = (px - half, py - half, px + half, py + half)
+    return dict(ra_c=ra_c, dec_c=dec_c, fov_arcsec=fov_arcsec, scale=scale,
+                cx=px, cy=py, side_px=side_px, box=box)
+
+
+# --------------------------------------------------------------------------
+# Image fetching: several independent cutout services, tried in order.
+# All return north-up / east-left images centred on (ra_c, dec_c), which is
+# what the projection maths above assumes.
+# --------------------------------------------------------------------------
+class NoImage(RuntimeError):
+    pass
+
+
+def _check(img):
+    """Reject empty frames (services return black/blank images outside their footprint)."""
+    a = np.asarray(img.convert("L"), dtype=np.float32)
+    if a.std() < 2.0 or a.mean() < 2.0:
+        raise NoImage("blank image (outside survey footprint?)")
+    return img
+
+
+def _get_image(url, params, timeout):
+    r = requests.get(url, params=params, timeout=timeout)
+    if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image"):
+        raise NoImage(f"{url}: HTTP {r.status_code}")
+    return Image.open(io.BytesIO(r.content)).convert("RGB")
+
+
+def fetch_hips(ra_c, dec_c, fov_arcsec, size, opts, timeout):
+    params = {"hips": opts.survey, "width": size, "height": size,
+              "fov": fov_arcsec / 3600.0, "projection": "TAN", "coordsys": "icrs",
+              "rotation_angle": 0.0, "ra": ra_c, "dec": dec_c, "format": "jpg"}
+    last = None
+    for url in HIPS2FITS_ENDPOINTS:
+        try:
+            return _get_image(url, params, timeout)
+        except (NoImage, requests.RequestException) as e:
+            last = e
+    raise NoImage(f"hips2fits: {last}")
+
+
+def fetch_legacy(ra_c, dec_c, fov_arcsec, size, opts, timeout):
+    """DESI Legacy Imaging Surveys viewer (max 512 px). Dec > ~-70, mostly |b| > 18;
+    use --ls-layer decaps2 for the southern Galactic plane."""
+    if size > 512:
+        raise NoImage("legacy cutouts are limited to 512 px; use --size 512 or smaller")
+    params = {"ra": ra_c, "dec": dec_c, "size": size, "layer": opts.ls_layer,
+              "pixscale": fov_arcsec / size}
+    return _get_image(LEGACY_URL, params, timeout)
+
+
+def fetch_dss(ra_c, dec_c, fov_arcsec, size, opts, timeout):
+    """STScI Digitized Sky Survey: all-sky, greyscale photographic plates, <= 60 arcmin."""
+    arcmin = fov_arcsec / 60.0
+    if arcmin > 60:
+        raise NoImage("DSS field of view limited to 60 arcmin")
+    params = {"v": opts.dss_version, "r": f"{ra_c:.6f}", "d": f"{dec_c:.6f}", "e": "J2000",
+              "h": f"{arcmin:.3f}", "w": f"{arcmin:.3f}", "f": "gif", "c": "none",
+              "fov": "NONE", "v3": ""}
+    return _get_image(DSS_URL, params, timeout).resize((size, size), Image.LANCZOS)
+
+
+SOURCES = {"hips": fetch_hips, "legacy": fetch_legacy, "dss": fetch_dss}
+
+
+def native_arcsec_per_px(src, opts):
+    """Approximate native pixel scale of each source (used to limit over-zooming)."""
+    if src == "legacy":
+        return 0.262
+    if src == "dss":
+        return 1.7 if opts.dss_version.startswith(("dss1", "poss1")) else 1.0
+    return 1.0                                       # hips: default DSS2 colour
+
+
+def source_limits(src, size, opts):
+    """(min_fov, max_fov) in arcsec for a source.
+
+    min_fov stops us zooming in past `max_upsample` x the native resolution
+    (beyond that you only get blur). DSS cutouts are capped at 60 arcmin.
+    """
+    min_fov = max(opts.min_fov_arcsec, size * native_arcsec_per_px(src, opts) / opts.max_upsample)
+    max_fov = 3600.0 if src == "dss" else float("inf")
+    return min_fov, max_fov
+
+
+def fetch_one(src, ra_c, dec_c, fov_arcsec, size, opts, retries=2, timeout=60):
+    """Fetch from a single source. Raises NoImage on a definitive miss."""
+    for attempt in range(retries):
+        try:
+            return _check(SOURCES[src](ra_c, dec_c, fov_arcsec, size, opts, timeout))
+        except requests.RequestException as e:
+            err = e
+            time.sleep(2 * (attempt + 1))               # network hiccup -> retry
+    raise NoImage(f"{src}: {err}")
+
+
+# --------------------------------------------------------------------------
+# Catalog handling
+# --------------------------------------------------------------------------
+def pick(cols, override, candidates, what):
+    if override:
+        if override not in cols:
+            sys.exit(f"Column '{override}' not found. Available: {cols}")
+        return override
+    for c in candidates:
+        if c in cols:
+            return c
+    sys.exit(f"Could not auto-detect the {what} column. Available: {cols}\n"
+             f"Pass it explicitly with the matching --*-col flag.")
+
+
+def load_catalog(path, args):
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        sys.exit("Catalog is empty.")
+    cols = list(rows[0].keys())
+    c_ra = pick(cols, args.ra_col, RA_CANDIDATES, "RA")
+    c_dec = pick(cols, args.dec_col, DEC_CANDIDATES, "Dec")
+    c_diam = pick(cols, args.diam_col, DIAM_CANDIDATES, "diameter")
+    c_name = next((c for c in ([args.name_col] if args.name_col else NAME_CANDIDATES) if c in cols), None)
+    c_stat = next((c for c in STATUS_CANDIDATES if c in cols), None)
+
+    allowed = None if args.status.strip().lower() == "any" else \
+        {x.strip().upper() for x in args.status.split(",")} | ({"TRUE"} if "T" in args.status.upper().split(",") else set())
+    out, skipped = [], 0
+    for i, r in enumerate(rows):
+        if c_stat and allowed is not None and r[c_stat].strip().upper() not in allowed:
+            skipped += 1
+            continue
+        try:
+            ra, dec, diam = float(r[c_ra]), float(r[c_dec]), float(r[c_diam])
+        except (ValueError, TypeError):
+            skipped += 1
+            continue
+        if not (0 <= ra < 360 and -90 <= dec <= 90) or diam <= 0:
+            skipped += 1
+            continue
+        name = (r[c_name].strip() if c_name and r[c_name] else f"pn{i}")
+        safe = "".join(ch if ch.isalnum() or ch in "-_+." else "_" for ch in name)
+        out.append(dict(name=safe, ra=ra, dec=dec, diam=diam,
+                        subtype=(r.get("mimic_type") or "").strip()))
+    print(f"Catalog: {len(out)} usable objects ({skipped} skipped: wrong status / missing coords or size)")
+    return out
+
+
+# --------------------------------------------------------------------------
+# Main
+# --------------------------------------------------------------------------
+def _update_classes(out, class_id, class_name):
+    """Keep out/classes.txt (one name per line, line number = class id) up to date."""
+    path = out / "classes.txt"
+    names = path.read_text().splitlines() if path.exists() else []
+    while len(names) <= class_id:
+        names.append("pn" if len(names) == 0 else f"class{len(names)}")
+    if names[class_id] != class_name:
+        names[class_id] = class_name
+        path.write_text("\n".join(names) + "\n")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--catalog", required=True, help="CSV exported from HASH (true PNe)")
+    ap.add_argument("--out", default="pn_dataset")
+    ap.add_argument("--class-id", type=int, default=0,
+                    help="class number written to the label files (0 = pn, 1 = mimic)")
+    ap.add_argument("--class-name", default="pn", help="name of this class (for classes.txt)")
+    ap.add_argument("--prefix", default="", help="file-name prefix, e.g. mimic_ (keeps classes from colliding)")
+    ap.add_argument("--status", default="T",
+                    help="HASH PNstat values to keep, comma-separated (default T); 'any' keeps all. "
+                         "Ignored if the CSV has no PNstat column (e.g. mimic_catalog.csv)")
+    ap.add_argument("--size", type=int, default=512, help="output width = height in px")
+    ap.add_argument("--per-pn", type=int, default=1, help="random cutouts per nebula")
+    ap.add_argument("--source", default="legacy,dss",
+                    help="comma-separated cutout services tried in order: legacy, dss, hips "
+                         "(default: legacy,dss -> deep colour where covered, all-sky DSS otherwise)")
+    ap.add_argument("--ls-layer", default="ls-dr10",
+                    help="Legacy Survey layer, e.g. ls-dr10, ls-dr9, decaps2 (southern Galactic plane)")
+    ap.add_argument("--dss-version", default="poss2ukstu_red",
+                    help="DSS plate set: poss2ukstu_red/blue/ir, poss1_red, dss1, ...")
+    ap.add_argument("--survey", default="CDS/P/DSS2/color",
+                    help="HiPS id used by --source hips, e.g. CDS/P/DSS2/color")
+    ap.add_argument("--max-upsample", type=float, default=2.0,
+                    help="never zoom in past this many times a survey's native resolution "
+                         "(keeps small nebulae small instead of blurry; lower = more zoomed out)")
+    ap.add_argument("--min-fov-arcsec", type=float, default=0.0,
+                    help="extra absolute floor on the field of view (default: none)")
+    ap.add_argument("--min-diam-arcsec", type=float, default=10.0,
+                    help="skip nebulae with a catalogued diameter below this (too small to resolve)")
+    ap.add_argument("--pad", type=float, default=1.15, help="square side = diameter * pad")
+    ap.add_argument("--min-frac", type=float, default=0.12, help="min square size / image size")
+    ap.add_argument("--max-frac", type=float, default=0.50, help="max square size / image size")
+    ap.add_argument("--min-box-px", type=int, default=20, help="drop boxes smaller than this")
+    ap.add_argument("--limit", type=int, default=0, help="only process first N PNe (testing)")
+    ap.add_argument("--delay", type=float, default=0.3, help="seconds between requests")
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--shard", type=int, default=0,
+                    help="this worker's index (0-based); use with --num-shards for parallel runs")
+    ap.add_argument("--num-shards", type=int, default=1,
+                    help="split the catalog across this many workers (e.g. a Slurm job array)")
+    ap.add_argument("--ra-col"); ap.add_argument("--dec-col")
+    ap.add_argument("--diam-col"); ap.add_argument("--name-col")
+    args = ap.parse_args()
+    args.sources = [x.strip() for x in args.source.split(",") if x.strip()]
+    bad = [x for x in args.sources if x not in SOURCES]
+    if bad:
+        sys.exit(f"Unknown source(s) {bad}; choose from {list(SOURCES)}")
+
+    if not (0 <= args.shard < args.num_shards):
+        sys.exit("--shard must satisfy 0 <= shard < num-shards")
+    out = Path(args.out)
+    for d in ("images", "labels", "preview"):
+        (out / d).mkdir(parents=True, exist_ok=True)
+
+    pne = load_catalog(args.catalog, args)
+    n_before = len(pne)
+    pne = [p for p in pne if p["diam"] >= args.min_diam_arcsec]
+    print(f"Kept {len(pne)}/{n_before} PNe with diameter >= {args.min_diam_arcsec} arcsec")
+    if args.limit:
+        pne = pne[: args.limit]
+    pne = pne[args.shard::args.num_shards]          # each worker gets a disjoint slice
+    print(f"Shard {args.shard}/{args.num_shards}: {len(pne)} PNe")
+
+    ann_name = "annotations.csv" if args.num_shards == 1 else f"annotations_shard{args.shard}.csv"
+    ann_path = out / ann_name
+    new_file = not ann_path.exists()
+    ann = open(ann_path, "a", newline="")
+    w = csv.writer(ann, lineterminator="\n")
+    if new_file:
+        w.writerow(["file", "name", "ra", "dec", "diam_arcsec", "x0", "y0", "x1", "y1", "img_size", "source", "fov_arcsec", "class", "subtype"])
+
+    ok = fail = 0
+    for n, pn in enumerate(pne, 1):
+        for k in range(args.per_pn):
+            stem = f"{args.prefix}{pn['name']}_{k}"
+            if (out / "images" / f"{stem}.jpg").exists():
+                continue                                    # resume support
+            img = plan = src = None
+            errors = []
+            for cand in args.sources:
+                # same seed for every source -> same intended random placement
+                rng = random.Random(f"{args.seed}-{stem}")
+                lo_fov, hi_fov = source_limits(cand, args.size, args)
+                plan = plan_cutout(pn["ra"], pn["dec"], pn["diam"], args.size, rng,
+                                   pad=args.pad, frac_range=(args.min_frac, args.max_frac),
+                                   min_fov_arcsec=lo_fov, max_fov_arcsec=hi_fov)
+                if plan is None:
+                    errors.append(f"{cand}: nebula too large for this source")
+                    continue
+                if plan["side_px"] < args.min_box_px:
+                    errors.append(f"{cand}: box only {plan['side_px']:.0f}px")
+                    plan = None
+                    continue
+                try:
+                    img = fetch_one(cand, plan["ra_c"], plan["dec_c"], plan["fov_arcsec"],
+                                    args.size, args)
+                    src = cand
+                    break
+                except NoImage as e:
+                    errors.append(str(e))
+                    plan = None
+            if img is None:
+                print(f"[{n}/{len(pne)}] {pn['name']}: skipped ({'; '.join(errors)})")
+                fail += 1
+                continue
+            if img.size != (args.size, args.size):
+                img = img.resize((args.size, args.size), Image.LANCZOS)
+
+            x0, y0, x1, y1 = plan["box"]
+            S = args.size
+
+            # clean image + YOLO label
+            img.save(out / "images" / f"{stem}.jpg", quality=95)
+            (out / "labels" / f"{stem}.txt").write_text(
+                f"{args.class_id} {plan['cx']/S:.6f} {plan['cy']/S:.6f} "
+                f"{plan['side_px']/S:.6f} {plan['side_px']/S:.6f}\n")
+
+            # preview with the square drawn
+            prev = img.copy()
+            ImageDraw.Draw(prev).rectangle([x0, y0, x1, y1], outline=(0, 255, 0) if args.class_id == 0 else (255, 60, 60), width=2)
+            prev.save(out / "preview" / f"{stem}.jpg", quality=90)
+
+            w.writerow([f"{stem}.jpg", pn["name"], pn["ra"], pn["dec"], pn["diam"],
+                        round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1), S, src, round(plan["fov_arcsec"], 1),
+                        args.class_id, pn["subtype"] or args.class_name])
+            ann.flush()
+            ok += 1
+            time.sleep(args.delay)
+        if n % 25 == 0:
+            print(f"  {n}/{len(pne)} PNe processed ({ok} images, {fail} failures)")
+
+    ann.close()
+    _update_classes(out, args.class_id, args.class_name)
+    print(f"Done. {ok} images saved to {out}/ ({fail} failures).")
+
+
+if __name__ == "__main__":
+    main()

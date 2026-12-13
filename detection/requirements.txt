@@ -1,0 +1,6 @@
+# PyTorch / torchvision are installed separately (see README_detection.md, step 1)
+numpy
+pillow
+pyyaml
+matplotlib
+scikit-learn

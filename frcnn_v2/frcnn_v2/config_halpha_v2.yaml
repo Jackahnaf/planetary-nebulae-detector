@@ -1,0 +1,82 @@
+# H-ALPHA, CLEANED DATASET (v2). Use:  python frcnn_v2/<script>.py --config frcnn_v2/config_halpha_v2.yaml   (from ~/pn_project)
+# Only paths / experiment differ from config_halpha.yaml (v1): model, training and evaluation settings are unchanged,
+# so v1 -> v2 differences come from the data alone.
+# ============================================================================
+#  PN / mimic / background detection with Faster R-CNN  --  all settings here
+#  Override any value on the command line:  --set train.epochs=2 --set train.lr=0.002
+# ============================================================================
+experiment: frcnn_halpha_v2_clean    # runs go to <runs_dir>/<experiment>/  (v1 = frcnn_halpha_v1, trained with the 355 defective frames)
+seed: 42
+
+paths:
+  folders: [pn_dataset_ha, mimic_dataset_ha, negative_dataset_ha]   # each has images/ and annotations*.csv
+  splits: splits_ha_v2_clean.json      # made by make_det_splits_v2.py: splits_ha.json minus dropped frames (test set otherwise unchanged)
+  splits_source: splits_ha.json        # original detector splits; not on Longleaf, so the benchmark folds (splits_bench_v2.json) are used instead
+  bench_splits: splits_bench_v2.json   # the CNN benchmark's v2 splits: folds are checked to be identical
+  runs_dir: runs_det                   # a symlink to scratch (run_det_v2_setup.sl creates it); home quota is too small
+  detectability: detectability_ha_v2.csv   # re-measured on the cleaned frames by the benchmark setup job
+
+data:
+  check_images: true          # verify every image file exists when loading
+  grayscale: false            # H-alpha composites keep their colour: red = H-alpha, green = r, blue = i
+  stretch: none               # none | percentile  (per-image contrast stretch, like the paper; try as an ablation)
+  stretch_percentiles: [0.5, 99.5]
+
+splits:
+  test_fraction: 0.25         # locked test set (~1/4 of the sky blocks)
+  n_folds: 4                  # cross-validation folds on the remaining data
+  block_deg: 5.0              # sky blocks (in Galactic l,b) kept whole inside one split
+
+model:
+  pretrained: coco            # coco | imagenet | none   (coco = torchvision Faster R-CNN v2 weights; needs a one-time download)
+  trainable_backbone_layers: 3
+  min_size: 800               # images are resized so the short side is this (512 -> 800 helps small objects)
+  max_size: 800
+  anchor_sizes: [32, 64, 128, 256, 512]   # one per FPN level; boxes in your data are ~23-195 px at 512 (x1.56 after resize)
+  box_nms_thresh: 0.5         # per-class NMS inside the model
+  detections_per_img: 100
+  score_floor: 0.01           # lowest score kept at inference (needed for PR curves)
+
+train:
+  epochs: 40
+  batch_size: 8
+  num_workers: 8
+  lr: 0.005
+  momentum: 0.9
+  weight_decay: 0.0001
+  warmup_epochs: 1
+  grad_clip: 10.0
+  amp: true                   # mixed precision on GPU
+  patience: 8                 # early stopping: epochs without improvement of select_metric
+  select_metric: pn_ap        # pn_ap | recall_at_fp_budget | val_loss
+  eval_every: 1
+
+sampler:                      # how often each kind of image is drawn during training
+  class_weights: {pn: 1.0, mimic: 1.0, background: 1.0}
+  subtype_weights: {}         # e.g. {galaxy: 0.5, hash_rejected: 2.0}
+  hard_list: null             # optional text file of image names to draw more often (hard negatives)
+  hard_weight: 3.0
+
+augment:                      # geometry is exact for boxes; brightness is deliberately mild
+  hflip: true
+  vflip: true
+  rot90: true                 # random 0/90/180/270 degrees (the sky has no preferred orientation)
+  brightness: 0.15
+  contrast: 0.15
+  gamma: [0.85, 1.2]
+  noise_std: 0.0
+
+eval:
+  match_iou: 0.1              # a detection matches a ground-truth box if IoU >= this (paper used 0.01; boxes are loose)
+  match_center: false         # also accept a detection whose centre lies inside the ground-truth box
+  ap_ious: [0.01, 0.1, 0.5]
+  class_agnostic_nms_iou: 0.5 # one object -> one label: keep only the best-scoring class per object
+  threshold_min: 0.05
+  threshold_max: 0.99
+  threshold_step: 0.01
+  headline_subset: negatives_standard   # every H-alpha frame is already in the Galactic plane
+  threshold_mode: fp_budget   # fp_budget | f1
+  fp_budget_per_deg2: 5.0     # target for false PN candidates per square degree (paper's survey run: ~9.5 candidates/deg2)
+  standard_fov_max_arcsec: 300   # "standard scale" frames (most frames are exactly 256 arcsec)
+  plane_b_deg: 10             # |b| below this = Galactic plane
+  bootstrap: 500
