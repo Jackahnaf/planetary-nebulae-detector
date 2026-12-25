@@ -1,0 +1,6 @@
+--split test --train-key dev_snrm --variant main_snrm --set model.arch=resnet18 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split test --train-key dev_snrm --variant main_snrm --set model.arch=resnet50 paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split test --train-key dev_snrm --variant main_snrm --set model.arch=convnext_tiny paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split test --train-key dev_snrm --variant rgb_snrm --set model.arch=resnet18 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split test --train-key dev_snrm --variant rgb_snrm --set model.arch=resnet50 data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm
+--split test --train-key dev_snrm --variant rgb_snrm --set model.arch=convnext_tiny data.channel=rgb paths.bench_splits=splits_bench_v2_p23.json experiment=bench_v2_snrm

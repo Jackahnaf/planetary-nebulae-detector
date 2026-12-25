@@ -1,0 +1,82 @@
+# PN CANDIDATE SEARCH (phase 2, separate from the benchmark paper).
+# Every path is relative to ~/pn_project (where the datasets, runs_bench/ and runs_det/ live).
+# Outputs are CANDIDATES only. Spectroscopy is what confirms a planetary nebula.
+
+run_name: cygnus_l75_80          # everything goes to search_runs/<run_name>/
+
+field:                           # a box in Galactic coordinates (degrees)
+  l_min: 75.0
+  l_max: 80.0
+  b_min: -2.5
+  b_max: 2.5
+  # Why Cygnus: HASH lists 4 true PNe here and 5 over l=75-85, about a third of what a smooth disc predicts from the
+  # neighbouring longitudes (choose_field.py). That shortfall is usually put down to extinction and confusion with the
+  # bright Cygnus X HII regions, so this field tests the models hardest on mimics. IPHAS DR2 covers it fully; it is far
+  # from the VPHAS+ overlap (l < 45), so every tile comes from one survey.
+
+tiles:
+  size: 512                      # px, same as the training frames
+  # Three pixel scales. The training frames had fields of view from 134" (the floor, small PNe) to 1800".
+  # A PN of diameter d has a box of 1.15 d; each scale covers boxes of roughly 20-130 px.
+  scales:
+    - {name: fine,   fov_arcsec: 134,  overlap: 0.25}     # 0.26"/px: PNe ~5-30"
+    - {name: medium, fov_arcsec: 536,  overlap: 0.25}     # 1.05"/px: PNe ~20-120"
+    - {name: coarse, fov_arcsec: 1800, overlap: 0.30}     # 3.5"/px:  PNe ~1-7'
+  # Defect handling = the training set's: same halpha_defects thresholds, the other survey first, then a small shift.
+  # A tile may move by at most this fraction of its width (so the overlap still covers the field); otherwise it is
+  # dropped and its area is reported as lost.
+  max_shift_frac: 0.25           # 0.25 = 128 px at 512; neighbouring tiles overlap by 25%, so coverage is kept
+  max_shifts: 2
+  max_frames_per_tile: 6
+  fetch_format: jpg              # jpg = exactly how every training frame was made
+  delay: 0.3                     # seconds between requests (be gentle with the CDS hips2fits service)
+
+models:
+  bench_runs: runs_bench/bench_v2_clean          # CNN final models: <bench_runs>/<name>/test/fold0/best.pt
+  detector_ckpt: runs_det/frcnn_halpha_v2_clean/full/best.pt
+  detector_config: frcnn_v2/config_halpha_v2.yaml
+  # model families. Consensus counts FAMILIES, not models: the three CNN architectures inside a family see the same
+  # crop of the same band and are trained on the same labels, so counting them separately would triple-count.
+  families:
+    detector:   [detector]
+    cnn_halpha: [main__resnet18, main__resnet50, main__convnext_tiny]
+    cnn_rgb:    [rgb__resnet18, rgb__resnet50, rgb__convnext_tiny]
+
+scan:
+  detector_floor: 0.05           # keep detector PN boxes above this (thresholds are applied later)
+  cnn_windows_px: [64, 96, 144, 216, 320]   # crop side in tile px (box = side / 2.5, as in training)
+  cnn_floor: 0.5                 # keep CNN map peaks above this as proposals
+  max_proposals_per_tile: 30
+  batch_tiles: 4
+
+merge:
+  proposal_slack: 0.1           # a scan proposal counts if its score >= (its model's test threshold - this)
+  link_arcsec: 4.0               # proposals closer than max(this, half the object size) are one candidate
+  tta: true                      # exact rescoring uses the 8 rotations / flips, as in the test evaluation
+
+thresholds:
+  source: test                   # test = locked test set (as asked); cv = pooled CV folds (cleaner, see README)
+  mimic_fpr: 0.01                # each family's threshold lets this fraction of test-set mimics through
+
+crossmatch:
+  match_min_arcsec: 10.0         # match radius = max(this, half the catalogue size + half the candidate size)
+  local_catalogs:                # CSVs on Longleaf. kind: hash (PNstat T/L/P -> known PN, others -> known non-PN),
+                                 # pn (all known / candidate PNe), other (known non-PN objects)
+    - {name: hash_true, path: hash_true_pne.csv, kind: hash}
+    - {name: hash_rejected, path: hash_rejected_pne.csv, kind: hash}
+    - {name: mimic_catalog, path: mimic_catalog_ha.csv, kind: other}
+    # - {name: hash_all, path: hash_all_status.csv, kind: hash}      # recommended: full HASH export incl. L and P
+    # - {name: serandour2026, path: serandour2026_candidates.csv, kind: pn}
+  vizier:                        # fetched with the CDS VizieR service; a failed query is reported, never silent
+    - {name: li2024, source: "J/A+A/692/A103", kind: pn}
+    - {name: sun2024, source: "J/MNRAS/528/4733", kind: pn}   # if VizieR has no such table, add the list as a local CSV
+  simbad: true
+  simbad_pn_types: ["PN", "PN?"]
+  simbad_other_types: ["HII", "EmO", "Em*", "Be*", "WR*", "WR?", "Sy*", "Sy?", "SNR", "SNR?", "RNe", "ISM", "bub",
+                       "HH", "Y*O", "Y*?", "TT*", "Ae*", "Ae?", "No*", "CV*", "G", "EmG", "Cld", "GNe", "pA*", "pA?",
+                       "C*", "S*", "Mi*", "OpC", "Cl*", "CGb", "glb", "MoC", "DNe", "out", "of?", "PoC"]
+
+review:
+  per_page: 12
+  panel_px: 200
+  max_candidates: 600            # contact sheets for the top N (the CSV keeps all)

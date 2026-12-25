@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pt
+*.pth
+*.zip
+*.dmg
+*.pptx
+*.pdf
+logs/
+runs*/

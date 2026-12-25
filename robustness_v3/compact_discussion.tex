@@ -1,0 +1,20 @@
+% OPTIONAL replacement/extension for the compact-object discussion in draft 2 (Section "Compact objects"; limitations paragraph).
+% Numbers are from results.txt (775 frames, 474 PN / 301 mimic). Items marked [NEW] depend on the v3 runs and must be filled in or deleted.
+\paragraph*{Compact objects.}
+The main benchmark contains no PN smaller than 6\,arcsec, yet this is the regime in which imaging classification is hardest in practice,
+because a compact PN, a compact \HII\ region and an emission-line star are all barely resolved \Ha\ sources. We therefore scored 474 PN and 301 mimic frames of
+2--6\,arcsec with the grouped-CV models, using for each object only the fold models whose training data did not contain its $5^\circ$ sky block.
+Two features of this set limit what it can show. First, it is strongly confounded by brightness: S/N alone gives an area of 0.920 and the standardised mean difference in S/N is 2.2,
+so the headline areas of 0.979--0.987 mostly restate that compact catalogued PNe are brighter than the positions sampled for mimics. Second, the controlled comparison is small.
+One-to-one matching in \Ha\ S/N retains 96 pairs, that is 32 per cent of the 301 mimic frames and 20 per cent of the 474 PN frames; the discarded PNe are expected to be mostly the bright ones (this should be checked against the S/N distribution of the matched PNe before it is stated),
+so the matched result describes the faint end of compact PNe, where classification is hardest.
+On the matched sets S/N alone gives 0.50 and the S/N difference is below 0.02 standard deviations, so the matching itself works; the matched areas are 0.90--0.93 (\Ha) and 0.93--0.98 (composite),
+with 95 per cent intervals of $\pm0.05$--0.07 [NEW: and a spread of $\pm$X between training seeds; matching with calipers 0.05 and 0.20 changes the areas by at most Y].
+The ordering of \Ha-only below composite models is consistent with the main benchmark, but the difference between individual architectures (0.90 against 0.93) is smaller than the interval.
+Three further limitations apply. (i) Mimic sizes in this set are nominal apertures, not measurements, so size cannot be controlled except through the S/N-and-size matching,
+which lowers the \Ha\ areas by a further 0.01--0.03 and leaves 90 pairs. (ii) Only two mimic types, \HII\ regions (29 pairs) and reflection nebulae (66), have enough matched pairs
+to be scored separately; symbiotic stars, post-AGB stars and HASH-rejected objects, which are the hardest mimics in the main benchmark, are absent from the compact comparison.
+(iii) The models were trained on objects of 6\,arcsec and larger, so the result measures transfer to smaller sizes, not what a model trained on compact PNe could achieve; it should not be extended to unresolved objects.
+[NEW, from prcal.txt:] With mimics assumed ten times as numerous as PNe, the composite ConvNeXt-T recovers X per cent of compact PNe at 95 per cent precision, and the CV-fitted calibrators
+reduce (do not reduce) the expected calibration error on the compact set from A to B.
+A spectroscopic compact-object sample, including emission-line stars, would be needed to establish performance in the regime where candidates are actually ambiguous.

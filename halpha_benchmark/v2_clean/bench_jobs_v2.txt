@@ -1,0 +1,30 @@
+--split cv --fold 0 --variant main --set model.arch=resnet18
+--split cv --fold 1 --variant main --set model.arch=resnet18
+--split cv --fold 2 --variant main --set model.arch=resnet18
+--split cv --fold 3 --variant main --set model.arch=resnet18
+--split cv --fold 0 --variant main --set model.arch=resnet50
+--split cv --fold 1 --variant main --set model.arch=resnet50
+--split cv --fold 2 --variant main --set model.arch=resnet50
+--split cv --fold 3 --variant main --set model.arch=resnet50
+--split cv --fold 0 --variant main --set model.arch=convnext_tiny
+--split cv --fold 1 --variant main --set model.arch=convnext_tiny
+--split cv --fold 2 --variant main --set model.arch=convnext_tiny
+--split cv --fold 3 --variant main --set model.arch=convnext_tiny
+--split survey_to_iphas --fold 0 --variant main --set model.arch=resnet18
+--split survey_to_vphas --fold 0 --variant main --set model.arch=resnet18
+--split survey_to_iphas --fold 0 --variant main --set model.arch=resnet50
+--split survey_to_vphas --fold 0 --variant main --set model.arch=resnet50
+--split survey_to_iphas --fold 0 --variant main --set model.arch=convnext_tiny
+--split survey_to_vphas --fold 0 --variant main --set model.arch=convnext_tiny
+--split cv --fold 0 --variant rgb --set model.arch=resnet18 data.channel=rgb
+--split cv --fold 1 --variant rgb --set model.arch=resnet18 data.channel=rgb
+--split cv --fold 2 --variant rgb --set model.arch=resnet18 data.channel=rgb
+--split cv --fold 3 --variant rgb --set model.arch=resnet18 data.channel=rgb
+--split cv --fold 0 --variant rgb --set model.arch=resnet50 data.channel=rgb
+--split cv --fold 1 --variant rgb --set model.arch=resnet50 data.channel=rgb
+--split cv --fold 2 --variant rgb --set model.arch=resnet50 data.channel=rgb
+--split cv --fold 3 --variant rgb --set model.arch=resnet50 data.channel=rgb
+--split cv --fold 0 --variant rgb --set model.arch=convnext_tiny data.channel=rgb
+--split cv --fold 1 --variant rgb --set model.arch=convnext_tiny data.channel=rgb
+--split cv --fold 2 --variant rgb --set model.arch=convnext_tiny data.channel=rgb
+--split cv --fold 3 --variant rgb --set model.arch=convnext_tiny data.channel=rgb

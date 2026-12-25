@@ -1,0 +1,6 @@
+--split test --fold 0 --variant main --set model.arch=resnet18
+--split test --fold 0 --variant main --set model.arch=resnet50
+--split test --fold 0 --variant main --set model.arch=convnext_tiny
+--split test --fold 0 --variant rgb --set model.arch=resnet18 data.channel=rgb
+--split test --fold 0 --variant rgb --set model.arch=resnet50 data.channel=rgb
+--split test --fold 0 --variant rgb --set model.arch=convnext_tiny data.channel=rgb
